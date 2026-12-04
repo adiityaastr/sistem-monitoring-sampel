@@ -5,6 +5,7 @@ import { exportProjectXlsx } from '../lib/excelExport';
 import { langkahBerikutnya, norm, STEP_ORDER } from '../lib/rules';
 import { STEP_BAR } from '../lib/badge';
 import { kelompokOptions } from '../lib/koding';
+import type { SortState } from '../lib/sorting';
 import { useItems } from '../lib/useItems';
 import { BRANDS, type Brand, type Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
@@ -30,6 +31,8 @@ export function ProjectDetailPage() {
   const [editing, setEditing] = useState(false);
   const [brandTab, setBrandTab] = useState<Brand | 'ALL'>('ALL');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // urutan kolom berlaku untuk tabel EPI & AZH sekaligus; null = urutan bawaan
+  const [sort, setSort] = useState<SortState | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -188,7 +191,7 @@ export function ProjectDetailPage() {
                     Tambah item {brand}
                   </Button>
                 </div>
-                <ItemTable items={brandItems} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompok} />
+                <ItemTable items={brandItems} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompok} sort={sort} onSortChange={setSort} />
               </section>
             );
           })}

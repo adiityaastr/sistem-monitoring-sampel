@@ -71,7 +71,22 @@ export const IconDownload = (p: IconProps) => (
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
   </Svg>
 );
-export const IconKey = (p: IconProps) => (
+export const IconArrowUp = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 19V5M5 12l7-7 7 7" />
+  </Svg>
+);
+export const IconArrowDown = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 5v14M19 12l-7 7-7-7" />
+  </Svg>
+);
+export const IconArrowUpDown = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m21 16-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16" />
+  </Svg>
+);
+export const IconKey =(p: IconProps) => (
   <Svg {...p}>
     <circle cx="7.5" cy="15.5" r="5.5" />
     <path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3" />
