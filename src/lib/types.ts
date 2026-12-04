@@ -88,4 +88,6 @@ export interface McpToken {
   token_prefix: string;
   created_at: string;
   last_used_at: string | null;
+  /** true = boleh menambah/mengubah data lewat MCP */
+  can_write: boolean;
 }

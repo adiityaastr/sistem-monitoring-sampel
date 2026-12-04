@@ -21,7 +21,7 @@ export class InputError extends Error {
   }
 }
 
-const ITEM_COLS =
+export const ITEM_COLS =
   "id,project_id,brand,nama_produk,gramasi,no_batch,sediaan,kebutuhan,cek_kemasan,status_desain_manual,file_kemasan,kemasan,kelompok_koding," +
   "diserahkan_ke_koding,tanggal_diserahkan_koding,koding_kemasan,tanggal_terima_koding,diserahkan_ke_produksi,tanggal_diserahkan," +
   "status_sampel,tanggal_terima_produksi,selesai,catatan,catatan_sampel,updated_by,updated_at";
@@ -32,7 +32,7 @@ export function serviceClient(): SupabaseClient {
   });
 }
 
-function check<T>(res: { data: T | null; error: { message: string } | null }): T {
+export function check<T>(res: { data: T | null; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data as T;
 }
@@ -52,13 +52,19 @@ async function sha256Hex(text: string): Promise<string> {
  * atau parameter URL ?key= / ?token=. Kunci berlaku bila hash-nya terdaftar
  * dan pemiliknya masih anggota tim yang aktif.
  */
-export async function authenticateKey(req: Request, db: SupabaseClient): Promise<{ email: string } | null> {
+export interface KeyOwner {
+  email: string;
+  /** kunci boleh menambah/mengubah data (hanya dipakai server MCP) */
+  canWrite: boolean;
+}
+
+export async function authenticateKey(req: Request, db: SupabaseClient): Promise<KeyOwner | null> {
   const url = new URL(req.url);
   const bearer = (req.headers.get("Authorization") ?? "").match(/^Bearer\s+(.+)$/i)?.[1];
   const key = (bearer ?? req.headers.get("X-API-Key") ?? url.searchParams.get("key") ?? url.searchParams.get("token") ?? "").trim();
   if (!key.startsWith("msm_")) return null;
 
-  const { data: tok } = await db.from("mcp_tokens").select("id, member_email").eq("token_hash", await sha256Hex(key)).maybeSingle();
+  const { data: tok } = await db.from("mcp_tokens").select("id, member_email, can_write").eq("token_hash", await sha256Hex(key)).maybeSingle();
   if (!tok) return null;
 
   const { data: member } = await db
@@ -70,12 +76,12 @@ export async function authenticateKey(req: Request, db: SupabaseClient): Promise
 
   // catat pemakaian terakhir (tidak ditunggu)
   db.from("mcp_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", tok.id).then(() => {});
-  return { email: tok.member_email };
+  return { email: tok.member_email, canWrite: tok.can_write === true };
 }
 
 // ------------------------------------------------------------------ data
 
-async function fetchAllItems(db: SupabaseClient, projectId?: string): Promise<Row[]> {
+export async function fetchAllItems(db: SupabaseClient, projectId?: string): Promise<Row[]> {
   const out: Row[] = [];
   for (let from = 0; ; from += 1000) {
     let q = db.from("items").select(ITEM_COLS).order("id").range(from, from + 999);
@@ -88,6 +94,10 @@ async function fetchAllItems(db: SupabaseClient, projectId?: string): Promise<Ro
 
 async function fetchProjects(db: SupabaseClient): Promise<Row[]> {
   return check(await db.from("projects").select("id,nama,link_folder_desain,full_cetak,project_selesai,created_at,updated_at").order("created_at")) as Row[];
+}
+
+export async function fetchProjectsList(db: SupabaseClient): Promise<Row[]> {
+  return fetchProjects(db);
 }
 
 export async function resolveProject(db: SupabaseClient, ref: unknown): Promise<Row> {
@@ -108,7 +118,7 @@ export async function resolveProject(db: SupabaseClient, ref: unknown): Promise<
 }
 
 /** Item lengkap: kolom isi + hasil hitungan aplikasi (langkah, status, status desain). */
-function itemView(it: Row, projectName?: string): Json {
+export function itemView(it: Row, projectName?: string): Json {
   const d = derive(it);
   return {
     id: it.id,

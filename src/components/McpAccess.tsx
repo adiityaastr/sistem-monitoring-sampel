@@ -64,6 +64,7 @@ export function McpAccessSection() {
   const [tokens, setTokens] = useState<McpToken[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState('');
+  const [canWrite, setCanWrite] = useState(false);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
 
@@ -75,9 +76,10 @@ export function McpAccessSection() {
   const create = async () => {
     setBusy(true);
     try {
-      const token = await createMcpToken(myEmail, label.trim() || null);
+      const token = await createMcpToken(myEmail, label.trim() || null, canWrite);
       setCreated(token);
       setLabel('');
+      setCanWrite(false);
       load();
     } catch (e) {
       toast(errMsg(e), 'error');
@@ -104,8 +106,9 @@ export function McpAccessSection() {
         <h2 className="font-bold text-slate-900">Akses AI & API</h2>
         <p className="mt-0.5 text-xs text-slate-600">
           Satu API key bisa dipakai untuk dua hal: menghubungkan <b>asisten AI</b> lewat MCP (Claude, ChatGPT, Cursor, VS Code, dll.) dan membaca data lewat{' '}
-          <b>REST API</b> (Excel/Power BI, Google Sheets, skrip, aplikasi lain). Aksesnya <b>baca-saja</b>: tidak bisa mengubah data. Kunci mengikuti akun
-          Anda; bila akun dinonaktifkan, kuncinya ikut tidak berlaku.
+          <b>REST API</b> (Excel/Power BI, Google Sheets, skrip, aplikasi lain). Kunci bawaannya <b>baca saja</b>. Centang izin tulis bila AI boleh
+          menambah & mengubah data lewat MCP (tidak bisa menghapus; setiap perubahan tercatat atas nama Anda &quot;(via AI)&quot;). REST API selalu baca saja.
+          Kunci mengikuti akun Anda; bila akun dinonaktifkan, kuncinya ikut tidak berlaku.
         </p>
       </header>
 
@@ -127,6 +130,10 @@ export function McpAccessSection() {
               <input className={inputCls} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} placeholder="Claude di laptop" />
             </Field>
           </div>
+          <label className="mb-6 flex h-10 cursor-pointer items-center gap-2 rounded-lg px-1 text-sm text-slate-700" title="Hanya berlaku untuk MCP. REST API selalu baca-saja.">
+            <input type="checkbox" className="h-4 w-4 cursor-pointer rounded border-slate-400" checked={canWrite} onChange={(e) => setCanWrite(e.target.checked)} />
+            Izinkan AI <b className="font-semibold">menambah & mengubah</b> data
+          </label>
           <Button type="submit" variant="primary" disabled={busy} className="mb-6">
             <IconKey className="h-4 w-4" />
             {busy ? 'Membuat…' : 'Buat API key'}
@@ -147,6 +154,11 @@ export function McpAccessSection() {
                   <div className="truncate text-sm font-semibold text-slate-800">{t.label || 'Tanpa nama'}</div>
                   <div className="text-xs text-slate-500">
                     <code className="rounded bg-slate-100 px-1">{t.token_prefix}…</code>
+                    <span
+                      className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-semibold ${t.can_write ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                      {t.can_write ? 'Baca & tulis' : 'Baca saja'}
+                    </span>
                     {isAdmin && t.member_email !== myEmail && <span className="ml-2">milik {t.member_email}</span>}
                   </div>
                 </div>

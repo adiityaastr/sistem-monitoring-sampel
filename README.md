@@ -114,6 +114,10 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 **MCP untuk asisten AI** (Claude, ChatGPT, Cursor, VS Code, dll.)
 - Alamat: `https://<project-ref>.supabase.co/functions/v1/mcp` (Streamable HTTP, fungsi `supabase/functions/mcp`).
 - Tools: `list_projects`, `get_project`, `search_items`, `get_koding_groups`, `list_missing_samples`.
+- Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**; tidak ada hapus):
+  `create_project`, `update_project`, `add_items`, `update_items`, `auto_group_koding` (pratinjau dulu, simpan dengan `simpan=true`),
+  `add_missing_samples`, `update_missing_samples`. Nilai divalidasi seperti di aplikasi (pilihan dropdown, `KODING n`, tanggal `YYYY-MM-DD`)
+  dan setiap perubahan tercatat di `updated_by` sebagai `<email> (via AI)`. Logika tulis ada di `_shared/mutations.ts`.
 
 **REST API** (Excel/Power BI, Google Sheets, skrip, aplikasi lain)
 - Basis: `https://<project-ref>.supabase.co/functions/v1/api` (fungsi `supabase/functions/api`). Buka tanpa kunci untuk daftar endpoint;
