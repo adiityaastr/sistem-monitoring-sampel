@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Item, ItemInput, MasterOption, Project, SampleMissing, TeamMember } from './types';
+import type { Item, ItemInput, MasterOption, McpToken, Project, SampleMissing, TeamMember } from './types';
 
 function check<T>(res: { data: T | null; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
@@ -148,4 +148,45 @@ export function setMemberPassword(email: string, password: string) {
 
 export async function deleteMember(id: string): Promise<void> {
   check(await supabase.from('team_members').delete().eq('id', id));
+}
+
+// ------------------------------------------------------------ token MCP
+// Token dibuat di browser (acak 32 byte), yang disimpan hanya hash SHA-256.
+// Token asli ditampilkan sekali ke pengguna lalu dilupakan aplikasi.
+
+const FUNCTIONS_URL = `${(import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '') ?? ''}/functions/v1`;
+export const MCP_URL = `${FUNCTIONS_URL}/mcp`;
+export const API_URL = `${FUNCTIONS_URL}/api`;
+
+export async function fetchMcpTokens(): Promise<McpToken[]> {
+  return check(await supabase.from('mcp_tokens').select('id, member_email, label, token_prefix, created_at, last_used_at').order('created_at', { ascending: false }));
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let s = '';
+  bytes.forEach((b) => (s += String.fromCharCode(b)));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Buat token baru atas nama pengguna yang login. Mengembalikan token asli (hanya sekali). */
+export async function createMcpToken(ownerEmail: string, label: string | null): Promise<string> {
+  const token = `msm_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
+  check(
+    await supabase.from('mcp_tokens').insert({
+      member_email: ownerEmail.toLowerCase(),
+      label,
+      token_hash: await sha256Hex(token),
+      token_prefix: token.slice(0, 12),
+    }),
+  );
+  return token;
+}
+
+export async function deleteMcpToken(id: string): Promise<void> {
+  check(await supabase.from('mcp_tokens').delete().eq('id', id));
 }

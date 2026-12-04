@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "mcp:sync": "node scripts/sync-mcp-shared.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

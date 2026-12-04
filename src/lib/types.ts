@@ -79,3 +79,13 @@ export interface TeamMember {
   role: 'admin' | 'member';
   aktif: boolean;
 }
+
+/** Token akses MCP untuk asisten AI (hanya hash yang disimpan di database). */
+export interface McpToken {
+  id: string;
+  member_email: string;
+  label: string | null;
+  token_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+}

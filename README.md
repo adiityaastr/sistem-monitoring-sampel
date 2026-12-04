@@ -105,6 +105,30 @@ Setiap kali Anda push ke branch `main`, Netlify otomatis membangun dan men-deplo
 
 ---
 
+## Akses AI (MCP) & REST API
+
+Satu **API key** per anggota (dibuat di **Pengaturan → Akses AI & API**) berlaku untuk dua jalur baca-saja.
+Database hanya menyimpan hash kunci (tabel `mcp_tokens`); kunci mati bila dicabut atau pemiliknya dinonaktifkan.
+Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <key>`, atau `?key=<key>` di URL.
+
+**MCP untuk asisten AI** (Claude, ChatGPT, Cursor, VS Code, dll.)
+- Alamat: `https://<project-ref>.supabase.co/functions/v1/mcp` (Streamable HTTP, fungsi `supabase/functions/mcp`).
+- Tools: `list_projects`, `get_project`, `search_items`, `get_koding_groups`, `list_missing_samples`.
+
+**REST API** (Excel/Power BI, Google Sheets, skrip, aplikasi lain)
+- Basis: `https://<project-ref>.supabase.co/functions/v1/api` (fungsi `supabase/functions/api`). Buka tanpa kunci untuk daftar endpoint;
+  spesifikasi OpenAPI 3.1 di `/openapi.json`.
+- Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`.
+  `{project}` boleh nama (`SISIPAN 13`), nomor (`13`), atau id. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`,
+  `kelompok_koding`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`.
+- Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`
+
+**Logika bersama.** Kedua fungsi memakai `supabase/functions/_shared/monitoring.ts`, plus salinan `src/lib/rules.ts` & `koding.ts`
+di `_shared/`. Setelah mengubah kedua file itu jalankan `npm run mcp:sync` lalu deploy ulang `mcp` dan `api`; tes akan gagal bila salinannya tertinggal.
+
+Deploy dengan Supabase CLI: `supabase functions deploy mcp --no-verify-jwt`, `supabase functions deploy api --no-verify-jwt`,
+dan `supabase functions deploy admin-users`.
+
 ## Pengembangan lokal
 
 Butuh Node.js 18 atau lebih baru.

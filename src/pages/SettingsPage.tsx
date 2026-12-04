@@ -5,6 +5,7 @@ import type { MasterOption, OptionKategori, TeamMember } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { KATEGORI_LABEL, SYSTEM_VALUES, useOptions } from '../components/OptionsProvider';
 import { useAuth } from '../components/AuthProvider';
+import { McpAccessSection } from '../components/McpAccess';
 import { Badge, Button, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
 import { IconKey, IconX } from '../components/icons';
 
@@ -12,10 +13,11 @@ export function SettingsPage() {
   const { isAdmin } = useAuth();
   return (
     <>
-      <PageHeader title="Pengaturan" subtitle={isAdmin ? 'Kelola pilihan dropdown dan anggota tim.' : 'Hanya admin yang dapat mengubah pengaturan.'} />
+      <PageHeader title="Pengaturan" subtitle={isAdmin ? 'Kelola pilihan dropdown, anggota tim, dan akses AI.' : 'Pilihan dropdown dan anggota tim hanya bisa diubah admin. Akses AI bisa diatur sendiri.'} />
       <div className="grid gap-6 xl:grid-cols-[3fr_2fr]">
         <OptionsSection />
         <MembersSection />
+        <McpAccessSection />
       </div>
     </>
   );
