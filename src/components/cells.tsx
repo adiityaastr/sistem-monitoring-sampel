@@ -92,8 +92,8 @@ export function KelompokSelect({
 }
 
 /**
- * PIC: dipilih dari anggota tim yang aktif. Nama lama yang sudah tidak ada
- * di daftar (anggota nonaktif/diganti nama) tetap tampil apa adanya.
+ * PIC: dipilih dari daftar PIC di Pengaturan → Pilihan dropdown. Nilai lama
+ * yang sudah tidak ada di daftar (dinonaktifkan/diganti) tetap tampil apa adanya.
  */
 export function PicSelect({ value, options, onSave, label }: { value: string | null; options: string[]; onSave: (v: string | null) => void; label: string }) {
   const v = value ?? '';
@@ -102,7 +102,7 @@ export function PicSelect({ value, options, onSave, label }: { value: string | n
   return (
     <select
       aria-label={label}
-      title={v && !options.includes(v) ? `"${v}" bukan anggota tim aktif` : undefined}
+      title={v && !options.includes(v) ? `"${v}" tidak ada di daftar PIC` : undefined}
       className={`${selectBase} ${chevron} ${tone} max-w-full`}
       value={v}
       onChange={(e) => onSave(e.target.value || null)}

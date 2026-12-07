@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { fetchMembers, fetchOptions } from '../lib/data';
-import type { MasterOption, OptionKategori, TeamMember } from '../lib/types';
+import { fetchOptions } from '../lib/data';
+import type { MasterOption, OptionKategori } from '../lib/types';
 
 /** Cadangan bila tabel master_options kosong / gagal dimuat. */
 export const DEFAULT_OPTIONS: Record<OptionKategori, string[]> = {
@@ -9,6 +9,7 @@ export const DEFAULT_OPTIONS: Record<OptionKategori, string[]> = {
   kebutuhan: ['BUAT BARU', 'GANTI CODING', 'GANTI KEMASAN', 'PERBAIKI DESAIN', 'TIDAK PERLU'],
   kemasan: ['PERLU CETAK', 'TIDAK PERLU', 'SUDAH DICETAK'],
   status_sampel: ['BELUM DIBUAT', 'PROSES PRODUKSI', 'SAMPEL JADI'],
+  pic: [],
 };
 
 export const KATEGORI_LABEL: Record<OptionKategori, string> = {
@@ -17,6 +18,7 @@ export const KATEGORI_LABEL: Record<OptionKategori, string> = {
   kebutuhan: 'Kebutuhan',
   kemasan: 'Kemasan',
   status_sampel: 'Status Sampel',
+  pic: 'PIC (Penanggung Jawab)',
 };
 
 /** Nilai yang dipakai aturan otomatis — tidak boleh diubah/dihapus. */
@@ -27,15 +29,10 @@ export const SYSTEM_VALUES: Partial<Record<OptionKategori, string[]>> = {
   status_sampel: ['SAMPEL JADI'],
 };
 
-/** Nama yang ditampilkan & disimpan sebagai PIC: nama anggota, atau email bila nama kosong. */
-export function picName(m: Pick<TeamMember, 'nama' | 'email'>): string {
-  return m.nama?.trim() || m.email;
-}
-
 interface OptionsState {
   raw: MasterOption[];
   options: Record<OptionKategori, string[]>;
-  /** pilihan PIC = anggota tim yang aktif */
+  /** pilihan PIC = master_options kategori 'pic' (dikelola di Pengaturan) */
   picOptions: string[];
   reload: () => Promise<void>;
 }
@@ -44,12 +41,9 @@ const Ctx = createContext<OptionsState>({ raw: [], options: DEFAULT_OPTIONS, pic
 
 export function OptionsProvider({ children }: { children: ReactNode }) {
   const [raw, setRaw] = useState<MasterOption[]>([]);
-  const [members, setMembers] = useState<TeamMember[]>([]);
 
   const reload = useCallback(async () => {
-    const [opts, mems] = await Promise.allSettled([fetchOptions(), fetchMembers()]);
-    setRaw(opts.status === 'fulfilled' ? opts.value : []);
-    setMembers(mems.status === 'fulfilled' ? mems.value : []);
+    setRaw(await fetchOptions().catch(() => []));
   }, []);
 
   useEffect(() => {
@@ -65,12 +59,7 @@ export function OptionsProvider({ children }: { children: ReactNode }) {
     return out;
   }, [raw]);
 
-  const picOptions = useMemo(
-    () => [...new Set(members.filter((m) => m.aktif).map(picName))].sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' })),
-    [members],
-  );
-
-  return <Ctx.Provider value={{ raw, options, picOptions, reload }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ raw, options, picOptions: options.pic, reload }}>{children}</Ctx.Provider>;
 }
 
 export const useOptions = () => useContext(Ctx);

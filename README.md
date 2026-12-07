@@ -11,7 +11,7 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 | Halaman | Isi |
 | --- | --- |
 | **Project** | Kartu tiap Sisipan: jumlah item per tahap, progres sampel jadi, status Full Cetak dan Project Selesai. |
-| **Detail Project** | Tabel EPI dan AZH. Tiap item punya **PIC** (penanggung jawab, dipilih dari anggota tim aktif). Sel diedit langsung, filter per kolom, cari nama/batch, bulk edit, Rekap Monitoring, ekspor Excel. |
+| **Detail Project** | Tabel EPI dan AZH. Tiap item punya **PIC** (penanggung jawab, dipilih dari daftar PIC di Pengaturan → Pilihan dropdown). Sel diedit langsung, filter per kolom, cari nama/batch, bulk edit, Rekap Monitoring, ekspor Excel. |
 | **List Koding** | Kelompokkan otomatis (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
 | **Sampel Belum Ada** | Tabel sampel yang belum ada, dengan filter dan edit langsung. |
 | **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Duplikat (project + brand + no batch) dilewati. |

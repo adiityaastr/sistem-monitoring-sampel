@@ -22,6 +22,7 @@ const DEFAULT_OPTIONS = {
   kebutuhan: ["BUAT BARU", "GANTI CODING", "GANTI KEMASAN", "PERBAIKI DESAIN", "TIDAK PERLU"],
   kemasan: ["PERLU CETAK", "TIDAK PERLU", "SUDAH DICETAK"],
   status_sampel: ["BELUM DIBUAT", "PROSES PRODUKSI", "SAMPEL JADI"],
+  pic: [] as string[],
 };
 export type Kategori = keyof typeof DEFAULT_OPTIONS;
 export type Options = Record<Kategori, string[]>;
@@ -69,7 +70,7 @@ export const ITEM_FIELDS: Record<string, Kind & { desc: string }> = {
   selesai: { kind: "option", kategori: "status", desc: "Item selesai?" },
   catatan: { kind: "text", desc: "Catatan." },
   catatan_sampel: { kind: "text", desc: "Catatan sampel." },
-  pic: { kind: "text", desc: "PIC (penanggung jawab) item: nama anggota tim, mis. 'Adit'; null = tanpa PIC." },
+  pic: { kind: "option", kategori: "pic", desc: "PIC (penanggung jawab) item, dari daftar PIC di Pengaturan; null = tanpa PIC." },
 };
 
 /** Nama yang dipakai di hasil baca → nama kolom database. */
@@ -130,7 +131,13 @@ function normalizeValue(field: string, spec: Kind, value: unknown, options: Opti
     case "option": {
       const v = norm(raw);
       const allowed = options[spec.kategori];
-      if (!allowed.includes(v)) throw new InputError(`'${field}' = '${raw}' tidak dikenal. Pilihan: ${allowed.join(", ")}.`);
+      if (!allowed.includes(v)) {
+        throw new InputError(
+          allowed.length
+            ? `'${field}' = '${raw}' tidak dikenal. Pilihan: ${allowed.join(", ")}.`
+            : `'${field}' belum punya pilihan. Tambahkan dulu di Pengaturan → Pilihan dropdown.`,
+        );
+      }
       return v;
     }
     case "desain": {

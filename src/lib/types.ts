@@ -64,7 +64,7 @@ export interface SampleMissing {
   updated_at?: string;
 }
 
-export type OptionKategori = 'status' | 'sediaan' | 'kebutuhan' | 'kemasan' | 'status_sampel';
+export type OptionKategori = 'status' | 'sediaan' | 'kebutuhan' | 'kemasan' | 'status_sampel' | 'pic';
 
 export interface MasterOption {
   id: string;
