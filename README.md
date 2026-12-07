@@ -108,17 +108,20 @@ Setiap kali Anda push ke branch `main`, Netlify otomatis membangun dan men-deplo
 
 ## Akses AI (MCP) & REST API
 
-Satu **API key** per anggota (dibuat di **Pengaturan → Akses AI & API**) berlaku untuk dua jalur baca-saja.
+Satu **API key** per anggota (dibuat di **Pengaturan → Akses AI & API**) berlaku untuk dua jalur. Bawaannya baca saja; izin tulis dan izin hapus dicentang terpisah saat membuat kunci.
 Database hanya menyimpan hash kunci (tabel `mcp_tokens`); kunci mati bila dicabut atau pemiliknya dinonaktifkan.
 Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <key>`, atau `?key=<key>` di URL.
 
 **MCP untuk asisten AI** (Claude, ChatGPT, Cursor, VS Code, dll.)
 - Alamat: `https://<project-ref>.supabase.co/functions/v1/mcp` (Streamable HTTP, fungsi `supabase/functions/mcp`).
 - Tools: `list_projects`, `get_project`, `search_items`, `get_koding_groups`, `list_missing_samples`.
-- Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**; tidak ada hapus):
+- Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**):
   `create_project`, `update_project`, `add_items`, `update_items`, `auto_group_koding` (pratinjau dulu, simpan dengan `simpan=true`),
   `add_missing_samples`, `update_missing_samples`. Nilai divalidasi seperti di aplikasi (pilihan dropdown, `KODING n`, tanggal `YYYY-MM-DD`)
   dan setiap perubahan tercatat di `updated_by` sebagai `<email> (via AI)`. Logika tulis ada di `_shared/mutations.ts`.
+- Tools hapus (hanya untuk API key yang dicentang **Izinkan menghapus data**): `delete_items`, `delete_missing_samples`, dan
+  `delete_project` (khusus kunci milik admin; ikut menghapus semua item project). Selalu dua langkah: tanpa `konfirmasi=true`
+  hanya pratinjau, baru terhapus setelah dipanggil lagi dengan `konfirmasi=true`. Maks 200 baris per panggilan.
 
 **REST API** (Excel/Power BI, Google Sheets, skrip, aplikasi lain)
 - Basis: `https://<project-ref>.supabase.co/functions/v1/api` (fungsi `supabase/functions/api`). Buka tanpa kunci untuk daftar endpoint;
@@ -126,7 +129,12 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 - Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`.
   `{project}` boleh nama (`SISIPAN 13`), nomor (`13`), atau id. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`,
   `kelompok_koding`, `pic` (`-` = tanpa PIC), `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`.
+- Endpoint (DELETE, butuh kunci berizin hapus; langsung menghapus tanpa pratinjau): `/items/{id}` atau `/items?ids=a,b`,
+  `/samples/{id}` atau `/samples?ids=a,b`, `/projects/{project}` (khusus admin). Kunci tanpa izin mendapat HTTP 403.
 - Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`
+
+**Arsip hapus.** Setiap baris yang dihapus lewat MCP/API disalin dulu ke tabel `deleted_records` (isi lengkap, siapa, lewat MCP/API,
+kapan), jadi data masih bisa dipulihkan manual dari sana. Logika hapus ada di `_shared/deletions.ts`.
 
 **Logika bersama.** Kedua fungsi memakai `supabase/functions/_shared/monitoring.ts`, plus salinan `src/lib/rules.ts` & `koding.ts`
 di `_shared/`. Setelah mengubah kedua file itu jalankan `npm run mcp:sync` lalu deploy ulang `mcp` dan `api`; tes akan gagal bila salinannya tertinggal.

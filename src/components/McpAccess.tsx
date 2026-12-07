@@ -65,6 +65,7 @@ export function McpAccessSection() {
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [canWrite, setCanWrite] = useState(false);
+  const [canDelete, setCanDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
 
@@ -76,10 +77,11 @@ export function McpAccessSection() {
   const create = async () => {
     setBusy(true);
     try {
-      const token = await createMcpToken(myEmail, label.trim() || null, canWrite);
+      const token = await createMcpToken(myEmail, label.trim() || null, canWrite, canDelete);
       setCreated(token);
       setLabel('');
       setCanWrite(false);
+      setCanDelete(false);
       load();
     } catch (e) {
       toast(errMsg(e), 'error');
@@ -107,7 +109,8 @@ export function McpAccessSection() {
         <p className="mt-0.5 text-xs text-slate-600">
           Satu API key bisa dipakai untuk dua hal: menghubungkan <b>asisten AI</b> lewat MCP (Claude, ChatGPT, Cursor, VS Code, dll.) dan membaca data lewat{' '}
           <b>REST API</b> (Excel/Power BI, Google Sheets, skrip, aplikasi lain). Kunci bawaannya <b>baca saja</b>. Centang izin tulis bila AI boleh
-          menambah & mengubah data lewat MCP (tidak bisa menghapus; setiap perubahan tercatat atas nama Anda &quot;(via AI)&quot;). REST API selalu baca saja.
+          menambah & mengubah data lewat MCP (setiap perubahan tercatat atas nama Anda &quot;(via AI)&quot;). Centang izin hapus bila AI/aplikasi lain boleh
+          menghapus item & sampel lewat MCP atau REST API; data yang dihapus disalin ke arsip, dan hapus project hanya bisa oleh kunci milik admin.
           Kunci mengikuti akun Anda; bila akun dinonaktifkan, kuncinya ikut tidak berlaku.
         </p>
       </header>
@@ -130,10 +133,19 @@ export function McpAccessSection() {
               <input className={inputCls} value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} placeholder="Claude di laptop" />
             </Field>
           </div>
-          <label className="mb-6 flex h-10 cursor-pointer items-center gap-2 rounded-lg px-1 text-sm text-slate-700" title="Hanya berlaku untuk MCP. REST API selalu baca-saja.">
-            <input type="checkbox" className="h-4 w-4 cursor-pointer rounded border-slate-400" checked={canWrite} onChange={(e) => setCanWrite(e.target.checked)} />
-            Izinkan AI <b className="font-semibold">menambah & mengubah</b> data
-          </label>
+          <div className="mb-6 flex flex-col gap-1">
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg px-1 text-sm text-slate-700" title="Hanya berlaku untuk MCP.">
+              <input type="checkbox" className="h-4 w-4 cursor-pointer rounded border-slate-400" checked={canWrite} onChange={(e) => setCanWrite(e.target.checked)} />
+              Izinkan <b className="font-semibold">menambah & mengubah</b> data (MCP)
+            </label>
+            <label
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-1 text-sm text-rose-800"
+              title="MCP selalu minta pratinjau & konfirmasi; REST API langsung menghapus. Data yang dihapus diarsipkan. Hapus project hanya untuk admin."
+            >
+              <input type="checkbox" className="h-4 w-4 cursor-pointer rounded border-rose-400 accent-rose-600" checked={canDelete} onChange={(e) => setCanDelete(e.target.checked)} />
+              Izinkan <b className="font-semibold">menghapus</b> data (MCP & API)
+            </label>
+          </div>
           <Button type="submit" variant="primary" disabled={busy} className="mb-6">
             <IconKey className="h-4 w-4" />
             {busy ? 'Membuat…' : 'Buat API key'}
@@ -159,6 +171,7 @@ export function McpAccessSection() {
                     >
                       {t.can_write ? 'Baca & tulis' : 'Baca saja'}
                     </span>
+                    {t.can_delete && <span className="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">+ Hapus</span>}
                     {isAdmin && t.member_email !== myEmail && <span className="ml-2">milik {t.member_email}</span>}
                   </div>
                 </div>

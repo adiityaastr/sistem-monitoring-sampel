@@ -6,8 +6,9 @@ import { DateCell, DesainCell, KelompokSelect, LinkCell, PicSelect, SelectCell, 
 import type { KelompokOptions } from '../lib/koding';
 import { useOptions } from './OptionsProvider';
 import { Badge, Button, inputCls } from './ui';
-import { IconArrowDown, IconArrowUp, IconArrowUpDown, IconFilter, IconTrash, IconX } from './icons';
-import { applySort, dirLabel, nextSort, type SortState } from '../lib/sorting';
+import { IconFilter, IconTrash, IconX } from './icons';
+import { applySort, dirLabel, type SortState } from '../lib/sorting';
+import { ariaSort, SortHeaderButton, SortMenu } from './SortControls';
 
 const GROUP_ACCENT: Record<string, string> = {
   Identitas: 'border-slate-400',
@@ -108,29 +109,13 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
             Hapus filter
           </Button>
         )}
-        <label className="flex items-center gap-1.5 text-[13px] text-slate-600">
-          <IconArrowUpDown className="h-3.5 w-3.5" />
-          Urutkan
-          <select
-            aria-label="Urutkan berdasarkan kolom"
-            className="h-9 max-w-[11rem] cursor-pointer rounded-lg border border-slate-300 bg-white px-2 text-[13px] text-slate-800 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-            value={sort?.key ?? ''}
-            onChange={(e) => onSortChange(e.target.value ? { key: e.target.value, dir: sort?.dir ?? 'asc' } : null)}
-          >
-            <option value="">Bawaan (langkah berikutnya)</option>
-            {ITEM_COLUMNS.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {sort && (
-          <Button size="sm" onClick={() => onSortChange({ ...sort, dir: sort.dir === 'asc' ? 'desc' : 'asc' })} title="Balik arah urutan">
-            {sort.dir === 'asc' ? <IconArrowUp className="h-3.5 w-3.5" /> : <IconArrowDown className="h-3.5 w-3.5" />}
-            {dirLabel(sort.key, sort.dir)}
-          </Button>
-        )}
+        <SortMenu
+          options={ITEM_COLUMNS.map((c) => ({ key: c.key, label: c.label }))}
+          sort={sort}
+          onSortChange={onSortChange}
+          defaultLabel="Bawaan (langkah berikutnya)"
+          dirLabel={dirLabel}
+        />
         <span className="text-[13px] text-slate-600">
           Menampilkan <b className="font-semibold text-slate-900">{visible.length}</b> dari {rows.length} item
         </span>
@@ -167,32 +152,15 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
               ))}
             </tr>
             <tr>
-              {ITEM_COLUMNS.map((c) => {
-                const active = sort?.key === c.key ? sort.dir : null;
-                return (
-                  <th
-                    key={c.key}
-                    aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}
-                    className={`whitespace-nowrap border-b border-slate-300 px-1 py-1.5 text-xs font-semibold text-slate-800 ${active ? 'bg-sky-50' : 'bg-slate-50'} ${c.width ?? ''} ${c.key === 'nama_produk' ? 'sticky left-10 z-10 shadow-[1px_0_0_#e2e8f0]' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSortChange(nextSort(sort, c.key))}
-                      title={active ? `Diurutkan: ${dirLabel(c.key, active)}. Klik untuk ${active === 'asc' ? 'membalik' : 'kembali ke urutan bawaan'}.` : `Urutkan menurut ${c.label}`}
-                      className={`group/sort inline-flex w-full items-center gap-1 rounded-md px-1 py-1 text-left transition-colors hover:bg-slate-200/70 ${active ? 'text-sky-800' : ''}`}
-                    >
-                      {c.label}
-                      {active === 'asc' ? (
-                        <IconArrowUp className="h-3.5 w-3.5 text-sky-700" />
-                      ) : active === 'desc' ? (
-                        <IconArrowDown className="h-3.5 w-3.5 text-sky-700" />
-                      ) : (
-                        <IconArrowUpDown className="h-3.5 w-3.5 text-slate-400 opacity-60 group-hover/sort:opacity-100" />
-                      )}
-                    </button>
-                  </th>
-                );
-              })}
+              {ITEM_COLUMNS.map((c) => (
+                <th
+                  key={c.key}
+                  aria-sort={ariaSort(sort, c.key)}
+                  className={`whitespace-nowrap border-b border-slate-300 px-1 py-1.5 text-xs font-semibold text-slate-800 ${sort?.key === c.key ? 'bg-sky-50' : 'bg-slate-50'} ${c.width ?? ''} ${c.key === 'nama_produk' ? 'sticky left-10 z-10 shadow-[1px_0_0_#e2e8f0]' : ''}`}
+                >
+                  <SortHeaderButton colKey={c.key} label={c.label} sort={sort} onSortChange={onSortChange} dirLabel={dirLabel} />
+                </th>
+              ))}
             </tr>
             {showFilters && (
               <tr className="print:hidden">
@@ -329,7 +297,7 @@ export function BulkBar({
     col.type === 'desain'
       ? DESAIN_OPTIONS
       : col.type === 'kelompok'
-        ? [...kelompok.labels, kelompok.next]
+        ? [...kelompok.labels, kelompok.next].filter(Boolean)
         : col.type === 'pic'
           ? picOptions
           : col.kategori
@@ -407,6 +375,9 @@ export function BulkBar({
             />
           )}
         </label>
+        {col.type === 'kelompok' && !kelompok.next && (
+          <span className="text-xs text-amber-300">Item terpilih campuran EPI & AZH; kelompok koding hanya bisa diisi per brand.</span>
+        )}
         <div className="flex items-center gap-2 sm:contents">
           <Button size="sm" variant="primary" className="flex-1 !bg-sky-500 hover:!bg-sky-400 sm:flex-none" disabled={busy} onClick={apply}>
             {busy ? 'Menyimpan…' : 'Terapkan'}

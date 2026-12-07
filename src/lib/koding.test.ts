@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoGroupKoding, compareKelompok, kelompokNumber, maxKelompokNumber, type KodingItem, kelompokOptions } from './koding';
+import { autoGroupKoding, compareKelompok, kelompokBrands, kelompokNumber, maxKelompokNumber, type KodingItem, kelompokOptions } from './koding';
 
 let seq = 0;
 /** Item yang siap "SERAHKAN KE KODING" (punya file kemasan). */
@@ -127,5 +127,52 @@ describe('kelompokOptions', () => {
 
   it('project tanpa kelompok mulai dari KODING 1', () => {
     expect(kelompokOptions([{ kelompok_koding: null }])).toEqual({ labels: [], next: 'KODING 1' });
+  });
+});
+
+describe('kelompok per brand', () => {
+  it('EPI dan AZH tidak pernah satu kelompok, EPI dikelompokkan dulu', () => {
+    const items = [ready('MADU', 'M1', { brand: 'AZH' }), ready('KAPSUL', 'K1', { brand: 'EPI' }), ready('SERBUK', 'S1', { brand: 'AZH' })];
+    const { assignments } = autoGroupKoding(items);
+    expect(assignments.get('KAPSUL-K1')).toBe('KODING 1');
+    expect(assignments.get('MADU-M1')).toBe('KODING 2');
+    expect(assignments.get('SERBUK-S1')).toBe('KODING 2');
+  });
+
+  it('produk bernama sama di brand berbeda tetap terpisah', () => {
+    const items = [ready('MADU', 'A1', { brand: 'EPI' }), ready('MADU', 'A2', { brand: 'AZH' })];
+    const { assignments } = autoGroupKoding(items);
+    expect(assignments.get('MADU-A1')).not.toBe(assignments.get('MADU-A2'));
+  });
+
+  it('batch baru ikut kelompok produk yang sama hanya bila brand-nya sama', () => {
+    const items = [
+      ready('MADU', 'X1', { brand: 'EPI', kelompok_koding: 'KODING 1' }),
+      ready('MADU', 'X2', { brand: 'EPI' }),
+      ready('MADU', 'X3', { brand: 'AZH' }),
+    ];
+    const { assignments } = autoGroupKoding(items);
+    expect(assignments.get('MADU-X2')).toBe('KODING 1');
+    expect(assignments.get('MADU-X3')).toBe('KODING 2');
+  });
+
+  it('pilihan dropdown hanya kelompok brand itu; nomor baru melanjutkan seluruh project', () => {
+    const items = [
+      { brand: 'EPI', kelompok_koding: 'KODING 1' },
+      { brand: 'AZH', kelompok_koding: 'KODING 2' },
+      { brand: 'EPI', kelompok_koding: 'KODING 3' },
+    ];
+    expect(kelompokOptions(items, 'EPI')).toEqual({ labels: ['KODING 1', 'KODING 3'], next: 'KODING 4' });
+    expect(kelompokOptions(items, 'AZH')).toEqual({ labels: ['KODING 2'], next: 'KODING 4' });
+  });
+
+  it('mengenali kelompok campuran', () => {
+    const items = [
+      { brand: 'AZH', kelompok_koding: 'KODING 1' },
+      { brand: 'EPI', kelompok_koding: 'KODING 1' },
+      { brand: 'EPI', kelompok_koding: 'KODING 2' },
+    ];
+    expect(kelompokBrands(items, 'KODING 1')).toEqual(['EPI', 'AZH']);
+    expect(kelompokBrands(items, 'KODING 2')).toEqual(['EPI']);
   });
 });

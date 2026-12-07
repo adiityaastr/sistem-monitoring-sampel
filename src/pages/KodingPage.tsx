@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { assignKelompok, fetchProjects } from '../lib/data';
-import { autoGroupKoding, compareKelompok, kelompokNumber, kelompokOptions, MAX_PER_KELOMPOK } from '../lib/koding';
+import { autoGroupKoding, compareKelompok, kelompokNumber, kelompokOptions, MAX_PER_KELOMPOK, type KelompokOptions } from '../lib/koding';
 import { exportKodingXlsx } from '../lib/excelExport';
 import { exportKodingPdf, printKodingPdf, type KodingPdfGroup } from '../lib/kodingPdf';
 import { IconDownload, IconPrinter } from '../components/icons';
 import { KelompokSelect, TextCell } from '../components/cells';
 import { langkahBerikutnya, norm, STEP } from '../lib/rules';
 import { useItems } from '../lib/useItems';
-import type { Item, Project } from '../lib/types';
+import { BRANDS, type Brand, type Item, type Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { Badge, Button, EmptyState, ErrorBox, inputCls, Spinner, errMsg, useToast } from '../components/ui';
+
+type Section = Brand | 'CAMPURAN';
+const SECTIONS: Section[] = ['EPI', 'AZH', 'CAMPURAN'];
+const SECTION_TITLE: Record<Section, string> = { EPI: 'EPI', AZH: 'AZH', CAMPURAN: 'Kelompok campuran EPI & AZH' };
 
 const byNameBatch = (a: Item, b: Item) => norm(a.nama_produk).localeCompare(norm(b.nama_produk)) || norm(a.no_batch).localeCompare(norm(b.no_batch));
 
@@ -45,16 +49,24 @@ export function KodingPage() {
     }
     return [...m.entries()]
       .sort(([a], [b]) => compareKelompok(a, b))
-      .map(([label, list]) => ({
-        label,
-        items: list.sort(byNameBatch),
-        submitted: list.every((i) => norm(i.diserahkan_ke_koding) === 'SUDAH'),
-        missingLink: list.filter((i) => !(i.file_kemasan ?? '').trim()).length,
-      }));
+      .map(([label, list]) => {
+        const brands = [...new Set(list.map((i) => i.brand))];
+        return {
+          label,
+          // satu kelompok seharusnya satu brand; lebih dari satu = kelompok lama yang campuran
+          section: (brands.length === 1 ? brands[0] : 'CAMPURAN') as Section,
+          brands,
+          items: list.sort(byNameBatch),
+          submitted: list.every((i) => norm(i.diserahkan_ke_koding) === 'SUDAH'),
+          missingLink: list.filter((i) => !(i.file_kemasan ?? '').trim()).length,
+        };
+      })
+      .sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section) || compareKelompok(a.label, b.label));
   }, [items]);
 
+  // urutan tampil & cetak "semua": EPI, lalu AZH, lalu kelompok campuran
   const shownGroups = groups.filter((g) => showSubmitted || !g.submitted);
-  const kel = useMemo(() => kelompokOptions(items), [items]);
+  const kelByBrand = useMemo(() => Object.fromEntries(BRANDS.map((b) => [b, kelompokOptions(items, b)])) as Record<Brand, KelompokOptions>, [items]);
 
   const runAutoGroup = async () => {
     const { assignments, oversized } = autoGroupKoding(items);
@@ -160,7 +172,8 @@ export function KodingPage() {
               <div>
                 <h2 className="font-bold text-slate-900">Belum berkelompok · {pendingUngrouped.length} item</h2>
                 <p className="text-xs text-slate-600">
-                  Item dengan langkah <b>SERAHKAN KE KODING</b> tanpa kelompok. Semua batch dari produk yang sama selalu masuk ke kelompok yang sama.
+                  Item dengan langkah <b>SERAHKAN KE KODING</b> tanpa kelompok. EPI dan AZH selalu dibuatkan kelompok terpisah, dan semua batch dari
+                  produk yang sama selalu masuk ke kelompok yang sama.
                 </p>
               </div>
               <Button variant="primary" disabled={busy || pendingUngrouped.length === 0} onClick={runAutoGroup}>
@@ -174,7 +187,7 @@ export function KodingPage() {
                     <span className="font-bold text-slate-400">{it.brand}</span>
                     <span className="min-w-0 flex-1 truncate font-semibold text-slate-800">{it.nama_produk}</span>
                     <span className="tabular-nums text-slate-500">{it.no_batch}</span>
-                    <KelompokSelect value={it.kelompok_koding} labels={kel.labels} next={kel.next} label={`Kelompok ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { kelompok_koding: v })} />
+                    <KelompokSelect value={it.kelompok_koding} labels={kelByBrand[it.brand].labels} next={kelByBrand[it.brand].next} label={`Kelompok ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { kelompok_koding: v })} />
                   </li>
                 ))}
               </ul>
@@ -193,78 +206,99 @@ export function KodingPage() {
 
           {shownGroups.length === 0 && <EmptyState title="Belum ada kelompok koding">Klik “Kelompokkan otomatis” untuk membuat kelompok.</EmptyState>}
 
-          {shownGroups.map((g) => (
-            <section key={g.label} className="print-avoid-break overflow-hidden rounded-xl border border-slate-200 bg-white print:rounded-none print:border-slate-400">
-              <header className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 print:border-slate-400">
-                <h2 className="text-base font-bold text-slate-900">{g.label}</h2>
-                <span className={`text-xs font-semibold ${g.items.length > MAX_PER_KELOMPOK ? 'text-rose-600' : 'text-slate-500'}`}>{g.items.length} item</span>
-                {g.submitted ? <Badge value="SUDAH DISERAHKAN" tone="green" /> : <Badge value="BELUM DISERAHKAN" tone="blue" />}
-                {g.missingLink > 0 && <Badge value={`⚠ ${g.missingLink} tanpa link file`} tone="red" />}
-                {kelompokNumber(g.label) === null && (
-                  <span className="text-xs font-semibold text-rose-700 print:hidden" title="Pilih kelompok yang benar di kolom Kelompok tiap item">
-                    ⚠ Nama kelompok tidak baku. Pindahkan itemnya ke kelompok yang benar.
+          {SECTIONS.map((sec) => {
+            const list = shownGroups.filter((g) => g.section === sec);
+            if (list.length === 0) return null;
+            return (
+              <div key={sec} className="space-y-4">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b-2 border-slate-300 pb-1.5">
+                  <h2 className={`text-xl font-bold ${sec === 'CAMPURAN' ? 'text-rose-700' : 'text-slate-900'}`}>{SECTION_TITLE[sec]}</h2>
+                  <span className="text-sm text-slate-500">
+                    {list.length} kelompok · {list.reduce((n, g) => n + g.items.length, 0)} item
                   </span>
-                )}
-                <div className="ml-auto flex flex-wrap gap-2 print:hidden">
-                  <Button size="sm" disabled={pdfBusy !== null} onClick={() => runPdf('print', g.label, [g])} aria-label={`Cetak ${g.label}`}>
-                    <IconPrinter className="h-3.5 w-3.5" />
-                    {pdfBusy === `print:${g.label}` ? 'Menyiapkan…' : 'Cetak'}
-                  </Button>
-                  <Button size="sm" disabled={pdfBusy !== null} onClick={() => runPdf('pdf', g.label, [g])} aria-label={`Ekspor PDF ${g.label}`}>
-                    <IconDownload className="h-3.5 w-3.5" />
-                    {pdfBusy === `pdf:${g.label}` ? 'Membuat PDF…' : 'Ekspor PDF'}
-                  </Button>
-                  {!g.submitted && (
-                    <Button size="sm" variant="primary" onClick={() => markSubmitted(g)}>
-                      Tandai sudah diserahkan
-                    </Button>
-                  )}
                 </div>
-              </header>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-xs">
-                  <thead className="bg-slate-50 text-left text-[11px] text-slate-600 print:bg-white">
-                    <tr>
-                      <th className="w-28 px-3 py-2 font-semibold">Kelompok</th>
-                      <th className="min-w-[200px] px-3 py-2 font-semibold">Nama Produk</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-semibold">Gramasi</th>
-                      <th className="whitespace-nowrap px-3 py-2 font-semibold">No Batch</th>
-                      <th className="px-3 py-2 font-semibold">Sediaan</th>
-                      <th className="min-w-[200px] px-3 py-2 font-semibold">Catatan</th>
-                      <th className="min-w-[200px] px-3 py-2 font-semibold">Catatan Sampel</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.items.map((it) => {
-                      return (
-                        <tr key={it.id} className="border-t border-slate-100">
-                          <td className="px-3 py-1.5">
-                            <span className="hidden print:inline">{g.label}</span>
-                            <span className="print:hidden">
-                              <KelompokSelect value={it.kelompok_koding} labels={kel.labels} next={kel.next} label={`Kelompok ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { kelompok_koding: v })} />
-                            </span>
-                          </td>
-                          <td className="px-3 py-1.5 font-semibold text-slate-800">
-                            <span className="mr-1.5 text-[10px] font-bold text-slate-400">{it.brand}</span>
-                            {it.nama_produk}
-                          </td>
-                          <td className="whitespace-nowrap px-3 py-1.5">{it.gramasi}</td>
-                          <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">{it.no_batch}</td>
-                          <td className="whitespace-nowrap px-3 py-1.5">{it.sediaan}</td>
-                          <td className="max-w-[320px] px-1.5 py-1">
-                            <TextCell value={it.catatan} multiline label={`Catatan ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { catatan: v })} />
-                          </td>
-                          <td className="max-w-[320px] px-1.5 py-1">
-                            <TextCell value={it.catatan_sampel} multiline label={`Catatan sampel ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { catatan_sampel: v })} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                {sec === 'CAMPURAN' && (
+                  <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 ring-1 ring-rose-200 print:hidden">
+                    Kelompok di bawah ini berisi item EPI dan AZH sekaligus (dibuat sebelum aturan per brand). Pindahkan item-itemnya ke kelompok yang sesuai
+                    brand-nya lewat kolom Kelompok.
+                  </p>
+                )}
+                {list.map((g) => (
+                  <section key={g.label} className="print-avoid-break overflow-hidden rounded-xl border border-slate-200 bg-white print:rounded-none print:border-slate-400">
+                    <header className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 print:border-slate-400">
+                      <h2 className="text-base font-bold text-slate-900">{g.label}</h2>
+                      <Badge value={g.brands.join(' + ')} tone={g.section === 'CAMPURAN' ? 'red' : 'gray'} />
+                      <span className={`text-xs font-semibold ${g.items.length > MAX_PER_KELOMPOK ? 'text-rose-600' : 'text-slate-500'}`}>{g.items.length} item</span>
+                      {g.submitted ? <Badge value="SUDAH DISERAHKAN" tone="green" /> : <Badge value="BELUM DISERAHKAN" tone="blue" />}
+                      {g.missingLink > 0 && <Badge value={`⚠ ${g.missingLink} tanpa link file`} tone="red" />}
+                      {kelompokNumber(g.label) === null && (
+                        <span className="text-xs font-semibold text-rose-700 print:hidden" title="Pilih kelompok yang benar di kolom Kelompok tiap item">
+                          ⚠ Nama kelompok tidak baku. Pindahkan itemnya ke kelompok yang benar.
+                        </span>
+                      )}
+                      <div className="ml-auto flex flex-wrap gap-2 print:hidden">
+                        <Button size="sm" disabled={pdfBusy !== null} onClick={() => runPdf('print', g.label, [g])} aria-label={`Cetak ${g.label}`}>
+                          <IconPrinter className="h-3.5 w-3.5" />
+                          {pdfBusy === `print:${g.label}` ? 'Menyiapkan…' : 'Cetak'}
+                        </Button>
+                        <Button size="sm" disabled={pdfBusy !== null} onClick={() => runPdf('pdf', g.label, [g])} aria-label={`Ekspor PDF ${g.label}`}>
+                          <IconDownload className="h-3.5 w-3.5" />
+                          {pdfBusy === `pdf:${g.label}` ? 'Membuat PDF…' : 'Ekspor PDF'}
+                        </Button>
+                        {!g.submitted && (
+                          <Button size="sm" variant="primary" onClick={() => markSubmitted(g)}>
+                            Tandai sudah diserahkan
+                          </Button>
+                        )}
+                      </div>
+                    </header>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[720px] text-xs">
+                        <thead className="bg-slate-50 text-left text-[11px] text-slate-600 print:bg-white">
+                          <tr>
+                            <th className="w-28 px-3 py-2 font-semibold">Kelompok</th>
+                            <th className="min-w-[200px] px-3 py-2 font-semibold">Nama Produk</th>
+                            <th className="whitespace-nowrap px-3 py-2 font-semibold">Gramasi</th>
+                            <th className="whitespace-nowrap px-3 py-2 font-semibold">No Batch</th>
+                            <th className="px-3 py-2 font-semibold">Sediaan</th>
+                            <th className="min-w-[200px] px-3 py-2 font-semibold">Catatan</th>
+                            <th className="min-w-[200px] px-3 py-2 font-semibold">Catatan Sampel</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {g.items.map((it) => {
+                            return (
+                              <tr key={it.id} className="border-t border-slate-100">
+                                <td className="px-3 py-1.5">
+                                  <span className="hidden print:inline">{g.label}</span>
+                                  <span className="print:hidden">
+                                    <KelompokSelect value={it.kelompok_koding} labels={kelByBrand[it.brand].labels} next={kelByBrand[it.brand].next} label={`Kelompok ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { kelompok_koding: v })} />
+                                  </span>
+                                </td>
+                                <td className="px-3 py-1.5 font-semibold text-slate-800">
+                                  <span className="mr-1.5 text-[10px] font-bold text-slate-400">{it.brand}</span>
+                                  {it.nama_produk}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-1.5">{it.gramasi}</td>
+                                <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">{it.no_batch}</td>
+                                <td className="whitespace-nowrap px-3 py-1.5">{it.sediaan}</td>
+                                <td className="max-w-[320px] px-1.5 py-1">
+                                  <TextCell value={it.catatan} multiline label={`Catatan ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { catatan: v })} />
+                                </td>
+                                <td className="max-w-[320px] px-1.5 py-1">
+                                  <TextCell value={it.catatan_sampel} multiline label={`Catatan sampel ${it.nama_produk} ${it.no_batch ?? ''}`} onSave={(v) => patch(it.id, { catatan_sampel: v })} />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                ))}
               </div>
-            </section>
-          ))}
+            );
+          })}
         </div>
       )}
     </>

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { deleteSample, fetchSamples, insertSamples, updateSample } from '../lib/data';
-import { norm } from '../lib/rules';
+import { norm, parseBatchDate } from '../lib/rules';
+import { sortRecords, type SortDir, type SortState } from '../lib/sorting';
 import { BRANDS, type Brand, type OptionKategori, type SampleMissing } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { SelectCell, TextCell } from '../components/cells';
 import { useOptions } from '../components/OptionsProvider';
 import { Button, EmptyState, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
 import { IconPlus, IconX } from '../components/icons';
+import { ariaSort, SortHeaderButton, SortMenu } from '../components/SortControls';
 
 type Key = keyof Omit<SampleMissing, 'id' | 'updated_at' | 'updated_by'>;
 const COLS: { key: Key; label: string; kategori?: OptionKategori | 'brand' }[] = [
@@ -21,6 +23,20 @@ const COLS: { key: Key; label: string; kategori?: OptionKategori | 'brand' }[] =
 ];
 const FILTER_COLS = COLS.filter((c) => c.kategori);
 
+/** Pilihan urutan: semua kolom + tanggal batch (dibaca dari 6 digit terakhir no batch). */
+const SORT_OPTIONS = [...COLS.map((c) => ({ key: c.key as string, label: c.label })), { key: 'tanggal_batch', label: 'Tgl Batch (dari no batch)' }];
+
+const sampleValue = (r: SampleMissing, key: string): number | string | null => {
+  if (key === 'tanggal_batch') return parseBatchDate(r.no_batch)?.getTime() ?? null;
+  return norm(r[key as Key] as string | null) || null;
+};
+
+/** Urutan bawaan: brand → nama produk → no batch. */
+const defaultOrder = (a: SampleMissing, b: SampleMissing) =>
+  a.brand.localeCompare(b.brand) || a.nama_produk.localeCompare(b.nama_produk) || (a.no_batch ?? '').localeCompare(b.no_batch ?? '');
+
+const sampleDirLabel = (key: string, dir: SortDir) => (key === 'tanggal_batch' ? (dir === 'asc' ? 'Terlama dulu' : 'Terbaru dulu') : dir === 'asc' ? 'A → Z' : 'Z → A');
+
 export function SamplesPage() {
   const toast = useToast();
   const { options } = useOptions();
@@ -30,6 +46,7 @@ export function SamplesPage() {
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<Partial<Record<Key, string>>>({ selesai: 'BELUM' });
   const [adding, setAdding] = useState(false);
+  const [sort, setSort] = useState<SortState | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -50,11 +67,11 @@ export function SamplesPage() {
 
   const visible = useMemo(() => {
     const q = search.trim().toUpperCase();
-    return rows
+    const filtered = rows
       .filter((r) => !q || `${r.nama_produk} ${r.no_batch ?? ''}`.toUpperCase().includes(q))
-      .filter((r) => Object.entries(filters).every(([k, v]) => !v || norm(r[k as Key] as string) === v))
-      .sort((a, b) => a.brand.localeCompare(b.brand) || a.nama_produk.localeCompare(b.nama_produk) || (a.no_batch ?? '').localeCompare(b.no_batch ?? ''));
-  }, [rows, search, filters]);
+      .filter((r) => Object.entries(filters).every(([k, v]) => !v || norm(r[k as Key] as string) === v));
+    return sortRecords(filtered, sort, sampleValue, defaultOrder);
+  }, [rows, search, filters, sort]);
 
   const save = async (id: string, patch: Partial<SampleMissing>) => {
     const before = rows.find((r) => r.id === id);
@@ -107,13 +124,24 @@ export function SamplesPage() {
       ) : visible.length === 0 ? (
         <EmptyState title={rows.length ? 'Tidak ada yang cocok dengan filter' : 'Belum ada data'} />
       ) : (
+        <>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <SortMenu options={SORT_OPTIONS} sort={sort} onSortChange={setSort} defaultLabel="Bawaan (brand, nama produk)" dirLabel={sampleDirLabel} />
+          <span className="text-[13px] text-slate-600">
+            Menampilkan <b className="font-semibold text-slate-900">{visible.length}</b> dari {rows.length} sampel
+          </span>
+        </div>
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full min-w-[860px] text-xs">
             <thead className="bg-slate-50 text-left text-[11px] text-slate-600">
               <tr>
                 {COLS.map((c) => (
-                  <th key={c.key} className={`whitespace-nowrap px-2 py-2 font-semibold ${c.key === 'nama_produk' ? 'min-w-[200px]' : ''}`}>
-                    {c.label}
+                  <th
+                    key={c.key}
+                    aria-sort={ariaSort(sort, c.key)}
+                    className={`whitespace-nowrap px-1 py-1.5 font-semibold ${sort?.key === c.key ? 'bg-sky-50' : ''} ${c.key === 'nama_produk' ? 'min-w-[200px]' : ''}`}
+                  >
+                    <SortHeaderButton colKey={c.key} label={c.label} sort={sort} onSortChange={setSort} dirLabel={sampleDirLabel} />
                   </th>
                 ))}
                 <th className="w-10" />
@@ -163,6 +191,7 @@ export function SamplesPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       <AddSampleModal

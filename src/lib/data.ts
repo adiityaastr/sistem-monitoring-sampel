@@ -159,7 +159,7 @@ export const MCP_URL = `${FUNCTIONS_URL}/mcp`;
 export const API_URL = `${FUNCTIONS_URL}/api`;
 
 export async function fetchMcpTokens(): Promise<McpToken[]> {
-  return check(await supabase.from('mcp_tokens').select('id, member_email, label, token_prefix, created_at, last_used_at, can_write').order('created_at', { ascending: false }));
+  return check(await supabase.from('mcp_tokens').select('id, member_email, label, token_prefix, created_at, last_used_at, can_write, can_delete').order('created_at', { ascending: false }));
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -174,7 +174,7 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 /** Buat token baru atas nama pengguna yang login. Mengembalikan token asli (hanya sekali). */
-export async function createMcpToken(ownerEmail: string, label: string | null, canWrite = false): Promise<string> {
+export async function createMcpToken(ownerEmail: string, label: string | null, canWrite = false, canDelete = false): Promise<string> {
   const token = `msm_${toBase64Url(crypto.getRandomValues(new Uint8Array(32)))}`;
   check(
     await supabase.from('mcp_tokens').insert({
@@ -183,6 +183,7 @@ export async function createMcpToken(ownerEmail: string, label: string | null, c
       token_hash: await sha256Hex(token),
       token_prefix: token.slice(0, 12),
       can_write: canWrite,
+      can_delete: canDelete,
     }),
   );
   return token;

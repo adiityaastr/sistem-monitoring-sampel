@@ -40,7 +40,13 @@ export function ProjectDetailPage() {
   }, [id]);
 
   // pilihan kelompok koding dihitung dari semua item project (EPI + AZH)
-  const kelompok = useMemo(() => kelompokOptions(items), [items]);
+  // satu kelompok hanya untuk satu brand, jadi pilihannya dihitung per brand
+  const kelompokByBrand = useMemo(() => Object.fromEntries(BRANDS.map((b) => [b, kelompokOptions(items, b)])) as Record<Brand, ReturnType<typeof kelompokOptions>>, [items]);
+  // bar ubah massal: pilihan kelompok hanya bila semua item terpilih dari brand yang sama
+  const bulkKelompok = useMemo(() => {
+    const brands = new Set(items.filter((i) => selected.has(i.id)).map((i) => i.brand));
+    return brands.size === 1 ? kelompokByBrand[[...brands][0]] : { labels: [], next: '' };
+  }, [items, selected, kelompokByBrand]);
 
   const stepCounts = useMemo(() => {
     const c = new Map<string, number>();
@@ -191,7 +197,7 @@ export function ProjectDetailPage() {
                     Tambah item {brand}
                   </Button>
                 </div>
-                <ItemTable items={brandItems} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompok} sort={sort} onSortChange={setSort} />
+                <ItemTable items={brandItems} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompokByBrand[brand]} sort={sort} onSortChange={setSort} />
               </section>
             );
           })}
@@ -200,7 +206,7 @@ export function ProjectDetailPage() {
 
       {selected.size > 0 && (
         <BulkBar
-          kelompok={kelompok}
+          kelompok={bulkKelompok}
           count={selected.size}
           onClear={() => setSelected(new Set())}
           onApply={(p) => bulk([...selected], p)}

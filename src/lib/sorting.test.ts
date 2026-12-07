@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { derive } from './rules';
-import { applySort, nextSort } from './sorting';
+import { applySort, nextSort, sortRecords } from './sorting';
 import type { Item } from './types';
 
 let n = 0;
@@ -97,5 +97,24 @@ describe('nextSort', () => {
     expect(b).toEqual({ key: 'gramasi', dir: 'desc' });
     expect(nextSort(b, 'gramasi')).toBeNull();
     expect(nextSort(b, 'no_batch')).toEqual({ key: 'no_batch', dir: 'asc' });
+  });
+});
+
+describe('sortRecords', () => {
+  const data = [
+    { nama: 'B', batch: 'X 020526' },
+    { nama: 'A', batch: null },
+    { nama: 'C', batch: 'X 011225' },
+  ];
+  const valueOf = (r: (typeof data)[number], key: string) => (key === 'batch' ? r.batch : r.nama);
+  const tiebreak = (a: (typeof data)[number], b: (typeof data)[number]) => a.nama.localeCompare(b.nama);
+
+  it('tanpa pengurutan memakai urutan bawaan', () => {
+    expect(sortRecords(data, null, valueOf, tiebreak).map((r) => r.nama)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('turun, dengan nilai kosong tetap di bawah', () => {
+    expect(sortRecords(data, { key: 'batch', dir: 'desc' }, valueOf, tiebreak).map((r) => r.nama)).toEqual(['B', 'C', 'A']);
+    expect(sortRecords(data, { key: 'batch', dir: 'asc' }, valueOf, tiebreak).map((r) => r.nama)).toEqual(['C', 'B', 'A']);
   });
 });
