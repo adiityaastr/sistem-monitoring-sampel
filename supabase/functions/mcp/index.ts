@@ -133,6 +133,7 @@ const TOOLS: Tool[] = [
         langkah_berikutnya: { type: "string", enum: STEP_ORDER, description: "Filter menurut langkah berikutnya." },
         kebutuhan: { type: "string", description: "Mis. BUAT BARU, GANTI CODING, GANTI KEMASAN, PERBAIKI DESAIN, TIDAK PERLU, BELUM DITENTUKAN." },
         kelompok_koding: { type: "string", description: "Mis. 'KODING 2'. Isi '-' untuk item tanpa kelompok." },
+        pic: { type: "string", description: "Potongan nama PIC (penanggung jawab). Isi '-' untuk item tanpa PIC." },
         selesai: { type: "boolean", description: "true = hanya kolom Selesai = SUDAH; false = hanya yang belum." },
         tanpa_link_file: { type: "boolean", description: "true = hanya item yang belum punya link file kemasan." },
         limit: { type: "integer", minimum: 1, maximum: 300, description: "Maks. jumlah item (bawaan 100)." },
