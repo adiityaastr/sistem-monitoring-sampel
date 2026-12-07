@@ -7,3 +7,6 @@ dist
 .DS_Store
 .netlify
 *.tsbuildinfo
+
+# pengaturan Claude Code pribadi
+.claude/settings.local.json
