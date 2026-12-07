@@ -6,8 +6,17 @@ export const KODING_PREFIX = 'KODING';
 export interface KodingItem extends RuleInput {
   id: string;
   nama_produk: string;
+  /** EPI / AZH. Satu kelompok koding hanya berisi satu brand. */
+  brand?: string | null;
   kelompok_koding?: string | null;
 }
+
+/** Urutan brand saat membuat kelompok: EPI dulu, lalu AZH, lalu lainnya. */
+const BRAND_ORDER = ['EPI', 'AZH'];
+const brandRank = (b: string) => {
+  const i = BRAND_ORDER.indexOf(b);
+  return i === -1 ? BRAND_ORDER.length : i;
+};
 
 /** "KODING 3" → 3; selain format itu → null. */
 export function kelompokNumber(label: string | null | undefined): number | null {
@@ -33,15 +42,27 @@ export interface KelompokOptions {
 /**
  * Pilihan kelompok untuk dropdown. Kelompok tidak pernah diketik manual
  * agar tidak ada kelompok "berbeda" karena salah tulis.
+ *
+ * Bila `brand` diisi, hanya kelompok milik brand itu yang ditawarkan
+ * (kelompok koding tidak boleh mencampur EPI dan AZH). Nomor kelompok baru
+ * tetap melanjutkan nomor terbesar di seluruh project.
  */
-export function kelompokOptions(items: { kelompok_koding?: string | null }[]): KelompokOptions {
+export function kelompokOptions(items: { kelompok_koding?: string | null; brand?: string | null }[], brand?: string): KelompokOptions {
   const nums = new Set<number>();
   for (const it of items) {
+    if (brand && norm(it.brand) !== norm(brand)) continue;
     const n = kelompokNumber(it.kelompok_koding);
     if (n !== null) nums.add(n);
   }
-  const sorted = [...nums].sort((a, b) => a - b);
-  return { labels: sorted.map(kelompokLabel), next: kelompokLabel((sorted[sorted.length - 1] ?? 0) + 1) };
+  return { labels: [...nums].sort((a, b) => a - b).map(kelompokLabel), next: kelompokLabel(maxKelompokNumber(items) + 1) };
+}
+
+/** Brand-brand yang ada di sebuah kelompok (lebih dari satu = kelompok campuran). */
+export function kelompokBrands(items: { kelompok_koding?: string | null; brand?: string | null }[], label: string): string[] {
+  const key = norm(label);
+  return [...new Set(items.filter((i) => norm(i.kelompok_koding) === key).map((i) => norm(i.brand)).filter(Boolean))].sort(
+    (a, b) => brandRank(a) - brandRank(b),
+  );
 }
 
 export interface GroupingResult {
@@ -57,6 +78,8 @@ const collator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' })
  * Kelompokkan otomatis item yang tahapnya SERAHKAN KE KODING dan belum
  * punya kelompok.
  *
+ * - Satu kelompok hanya berisi satu brand (EPI dan AZH dikelompokkan terpisah,
+ *   EPI dulu). Nomor kelompok tetap satu urutan untuk seluruh project.
  * - Maksimal 10 item per kelompok.
  * - Semua batch dengan nama_produk yang sama selalu di kelompok yang sama
  *   (kelompok boleh kurang dari 10). Bila satu produk punya > 10 batch,
@@ -73,12 +96,15 @@ export function autoGroupKoding(allItems: KodingItem[]): GroupingResult {
 
   const pending = allItems.filter((it) => langkahBerikutnya(it) === STEP.SERAHKAN_KODING);
 
+  // kunci produk = brand + nama produk, agar EPI & AZH tidak pernah sekelompok
+  const productKey = (it: KodingItem) => `${norm(it.brand)}|${norm(it.nama_produk)}`;
+
   // kelompok yang sudah dipakai produk (hanya dari item yang belum diserahkan)
   const existingByProduct = new Map<string, string>();
   for (const it of pending) {
     const label = (it.kelompok_koding ?? '').trim();
-    if (label && !existingByProduct.has(norm(it.nama_produk))) {
-      existingByProduct.set(norm(it.nama_produk), norm(label));
+    if (label && !existingByProduct.has(productKey(it))) {
+      existingByProduct.set(productKey(it), norm(label));
     }
   }
 
@@ -87,19 +113,31 @@ export function autoGroupKoding(allItems: KodingItem[]): GroupingResult {
   // produk → batch-batchnya, urut nama produk lalu no batch
   const byProduct = new Map<string, KodingItem[]>();
   for (const it of ungrouped) {
-    const key = norm(it.nama_produk);
+    const key = productKey(it);
     const list = byProduct.get(key);
     if (list) list.push(it);
     else byProduct.set(key, [it]);
   }
 
-  const products = [...byProduct.keys()].sort(collator.compare);
+  const products = [...byProduct.keys()].sort((a, b) => {
+    const [ba, na] = a.split('|');
+    const [bb, nb] = b.split('|');
+    return brandRank(ba) - brandRank(bb) || collator.compare(ba, bb) || collator.compare(na, nb);
+  });
 
   let next = maxKelompokNumber(allItems);
   let currentLabel: string | null = null;
   let currentCount = 0;
+  let currentBrand: string | null = null;
 
   for (const product of products) {
+    // ganti brand → selalu mulai kelompok baru
+    const brand = product.split('|')[0];
+    if (brand !== currentBrand) {
+      currentBrand = brand;
+      currentLabel = null;
+      currentCount = 0;
+    }
     const batch = byProduct.get(product)!.sort((a, b) => collator.compare(norm(a.no_batch), norm(b.no_batch)));
 
     const existing = existingByProduct.get(product);

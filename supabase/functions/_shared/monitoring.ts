@@ -24,7 +24,7 @@ export class InputError extends Error {
 export const ITEM_COLS =
   "id,project_id,brand,nama_produk,gramasi,no_batch,sediaan,kebutuhan,cek_kemasan,status_desain_manual,file_kemasan,kemasan,kelompok_koding," +
   "diserahkan_ke_koding,tanggal_diserahkan_koding,koding_kemasan,tanggal_terima_koding,diserahkan_ke_produksi,tanggal_diserahkan," +
-  "status_sampel,tanggal_terima_produksi,selesai,catatan,catatan_sampel,pic,updated_by,updated_at";
+  "status_sampel,tanggal_terima_produksi,selesai,catatan,catatan_sampel,updated_by,updated_at";
 
 export function serviceClient(): SupabaseClient {
   return createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -56,6 +56,10 @@ export interface KeyOwner {
   email: string;
   /** kunci boleh menambah/mengubah data (hanya dipakai server MCP) */
   canWrite: boolean;
+  /** kunci boleh menghapus item & sampel (MCP dan REST API) */
+  canDelete: boolean;
+  /** pemilik kunci ber-peran admin (syarat hapus project) */
+  isAdmin: boolean;
 }
 
 export async function authenticateKey(req: Request, db: SupabaseClient): Promise<KeyOwner | null> {
@@ -64,19 +68,19 @@ export async function authenticateKey(req: Request, db: SupabaseClient): Promise
   const key = (bearer ?? req.headers.get("X-API-Key") ?? url.searchParams.get("key") ?? url.searchParams.get("token") ?? "").trim();
   if (!key.startsWith("msm_")) return null;
 
-  const { data: tok } = await db.from("mcp_tokens").select("id, member_email, can_write").eq("token_hash", await sha256Hex(key)).maybeSingle();
+  const { data: tok } = await db.from("mcp_tokens").select("id, member_email, can_write, can_delete").eq("token_hash", await sha256Hex(key)).maybeSingle();
   if (!tok) return null;
 
   const { data: member } = await db
     .from("team_members")
-    .select("aktif")
+    .select("aktif, role")
     .ilike("email", String(tok.member_email).replace(/[%_\\]/g, "\\$&"))
     .maybeSingle();
   if (!member?.aktif) return null;
 
   // catat pemakaian terakhir (tidak ditunggu)
   db.from("mcp_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", tok.id).then(() => {});
-  return { email: tok.member_email, canWrite: tok.can_write === true };
+  return { email: tok.member_email, canWrite: tok.can_write === true, canDelete: tok.can_delete === true, isAdmin: member.role === "admin" };
 }
 
 // ------------------------------------------------------------------ data
@@ -129,7 +133,6 @@ export function itemView(it: Row, projectName?: string): Json {
     no_batch: it.no_batch,
     tanggal_batch: d.tanggalBatch || null,
     sediaan: it.sediaan,
-    pic: it.pic,
     kebutuhan: it.kebutuhan,
     langkah_berikutnya: d.langkah,
     status: d.status,
@@ -195,6 +198,12 @@ function rekapKebutuhan(items: Row[]): Json {
   return out;
 }
 
+/** Brand sebuah kelompok: 'EPI', 'AZH', atau 'CAMPURAN' (kelompok lama yang belum dirapikan). */
+function groupBrand(rows: Row[]): string {
+  const brands = [...new Set(rows.map((r) => r.brand))];
+  return brands.length === 1 ? brands[0] : "CAMPURAN";
+}
+
 function groupByKelompok(items: Row[]): [string, Row[]][] {
   const groups = new Map<string, Row[]>();
   for (const it of items) {
@@ -223,6 +232,7 @@ export async function getProject(db: SupabaseClient, ref: unknown): Promise<Json
     rekap_monitoring: rekapKebutuhan(items),
     kelompok_koding: groupByKelompok(items).map(([label, list]) => ({
       kelompok: label,
+      brand: groupBrand(list),
       jumlah_item: list.length,
       sudah_diserahkan: list.every((i) => isSudah(i.diserahkan_ke_koding)),
       nama_tidak_baku: kelompokNumber(label) === null,
@@ -238,8 +248,6 @@ export interface ItemFilters {
   langkah_berikutnya?: string;
   kebutuhan?: string;
   kelompok_koding?: string;
-  /** potongan nama PIC; '-' = item tanpa PIC */
-  pic?: string;
   selesai?: boolean;
   tanpa_link_file?: boolean;
   limit?: number;
@@ -263,10 +271,6 @@ export async function searchItems(db: SupabaseClient, f: ItemFilters, maxLimit =
   if (f.kelompok_koding) {
     const k = norm(f.kelompok_koding);
     items = items.filter((i) => (k === "-" ? !norm(i.kelompok_koding) : norm(i.kelompok_koding) === k));
-  }
-  if (f.pic) {
-    const pic = norm(f.pic);
-    items = items.filter((i) => (pic === "-" ? !norm(i.pic) : norm(i.pic).includes(pic)));
   }
   if (typeof f.selesai === "boolean") items = items.filter((i) => isSudah(i.selesai) === f.selesai);
   if (f.tanpa_link_file) items = items.filter(noLink);
@@ -294,7 +298,6 @@ export async function getKodingGroups(db: SupabaseClient, ref: unknown, sertakan
     gramasi: i.gramasi,
     no_batch: i.no_batch,
     sediaan: i.sediaan,
-    pic: i.pic,
     file_kemasan: i.file_kemasan,
     diserahkan_ke_koding: i.diserahkan_ke_koding,
     tgl_serah_ke_koding: i.tanggal_diserahkan_koding,
@@ -306,6 +309,7 @@ export async function getKodingGroups(db: SupabaseClient, ref: unknown, sertakan
   const kelompok = groupByKelompok(items)
     .map(([label, rows]) => ({
       kelompok: label,
+      brand: groupBrand(rows),
       nama_tidak_baku: kelompokNumber(label) === null,
       jumlah_item: rows.length,
       sudah_diserahkan: rows.every((i) => isSudah(i.diserahkan_ke_koding)),

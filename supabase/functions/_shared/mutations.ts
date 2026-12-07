@@ -1,5 +1,5 @@
 // =====================================================================
-// Operasi TULIS untuk server MCP (tambah & ubah; TIDAK ada hapus).
+// Operasi TULIS untuk server MCP (tambah & ubah). Hapus ada di deletions.ts.
 // Hanya dipanggil bila API key punya izin tulis (mcp_tokens.can_write).
 // Semua nilai divalidasi seperti di aplikasi: pilihan dropdown harus sesuai
 // master_options, kelompok koding berformat "KODING n", tanggal YYYY-MM-DD.
@@ -69,7 +69,6 @@ export const ITEM_FIELDS: Record<string, Kind & { desc: string }> = {
   selesai: { kind: "option", kategori: "status", desc: "Item selesai?" },
   catatan: { kind: "text", desc: "Catatan." },
   catatan_sampel: { kind: "text", desc: "Catatan sampel." },
-  pic: { kind: "text", desc: "PIC (penanggung jawab) item: nama anggota tim, mis. 'Adit'; null = tanpa PIC." },
 };
 
 /** Nama yang dipakai di hasil baca → nama kolom database. */
@@ -174,6 +173,23 @@ function asArray(v: unknown, name: string, max = MAX_BATCH): unknown[] {
 }
 
 const auditOf = (email: string) => `${email} (via AI)`;
+
+/**
+ * Satu kelompok koding hanya untuk satu brand. Tolak bila item yang diubah
+ * campuran brand, atau kelompok tujuan sudah dipakai brand lain di project itu.
+ */
+async function assertKelompokBrand(db: SupabaseClient, ids: string[], label: string): Promise<void> {
+  const rows = check(await db.from("items").select("id, brand, project_id").in("id", ids)) as Row[];
+  if (rows.length === 0) return;
+  const brands = [...new Set(rows.map((r) => r.brand))];
+  if (brands.length > 1) throw new InputError("Item yang dipilih campuran EPI & AZH. Satu kelompok koding hanya untuk satu brand; ubah per brand.");
+  const projectIds = [...new Set(rows.map((r) => r.project_id))];
+  const others = check(
+    await db.from("items").select("id, brand").in("project_id", projectIds).eq("kelompok_koding", label),
+  ) as Row[];
+  const clash = others.find((o) => !ids.includes(o.id) && o.brand !== brands[0]);
+  if (clash) throw new InputError(`${label} sudah dipakai brand ${clash.brand}. Pilih kelompok ${brands[0]} lain atau kelompok baru.`);
+}
 const dupMessage = (msg: string) => (/duplicate|unique/i.test(msg) ? "Data ganda: kombinasi tersebut sudah ada." : msg);
 
 // ------------------------------------------------------------ project
@@ -218,7 +234,11 @@ export async function addItems(db: SupabaseClient, email: string, args: Json): P
   const p = await resolveProject(db, args.project);
   const list = asArray(args.items, "items");
   const options = await loadOptions(db);
-  const existing = new Set((await fetchAllItems(db, p.id)).map((i) => `${i.brand}|${norm(i.no_batch)}`));
+  const projectItems = await fetchAllItems(db, p.id);
+  const existing = new Set(projectItems.map((i) => `${i.brand}|${norm(i.no_batch)}`));
+  // kelompok → brand yang memakainya (satu kelompok hanya satu brand)
+  const kelompokBrand = new Map<string, string>();
+  for (const i of projectItems) if (i.kelompok_koding) kelompokBrand.set(norm(i.kelompok_koding), i.brand);
 
   const rows: Row[] = [];
   const dilewati: Json[] = [];
@@ -231,6 +251,11 @@ export async function addItems(db: SupabaseClient, email: string, args: Json): P
     if (existing.has(key)) {
       dilewati.push({ urutan: idx, brand: b, nama_produk: patch.nama_produk, no_batch: patch.no_batch, alasan: "No batch ini sudah ada untuk brand tersebut di project ini." });
       return;
+    }
+    if (patch.kelompok_koding) {
+      const owner = kelompokBrand.get(patch.kelompok_koding);
+      if (owner && owner !== b) throw new InputError(`items[${idx}]: ${patch.kelompok_koding} sudah dipakai brand ${owner}. Pilih kelompok ${b} lain atau kelompok baru.`);
+      kelompokBrand.set(patch.kelompok_koding, b);
     }
     existing.add(key);
     rows.push({ ...ITEM_DEFAULTS, ...patch, brand: b, project_id: p.id, updated_by: auditOf(email) });
@@ -248,6 +273,7 @@ export async function addItems(db: SupabaseClient, email: string, args: Json): P
 export async function updateItems(db: SupabaseClient, email: string, args: Json): Promise<Json> {
   const ids = [...new Set(asArray(args.item_ids, "item_ids", 200).map(String))];
   const patch = buildPatch(args.changes, ITEM_FIELDS, await loadOptions(db), ITEM_ALIASES);
+  if (patch.kelompok_koding) await assertKelompokBrand(db, ids, patch.kelompok_koding);
   const { data, error } = await db
     .from("items")
     .update({ ...patch, updated_by: auditOf(email) })

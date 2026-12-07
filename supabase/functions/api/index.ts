@@ -1,11 +1,13 @@
 // =====================================================================
-// REST API baca-saja — Monitoring Sisipan & Sampel
+// REST API — Monitoring Sisipan & Sampel (baca; hapus untuk kunci berizin hapus)
 //
 // Basis URL : https://<project-ref>.supabase.co/functions/v1/api
 // Kunci     : API key anggota tim (Pengaturan → Akses AI & API), dikirim lewat
 //             "Authorization: Bearer <key>", header "X-API-Key: <key>", atau ?key=<key>
 // Format    : JSON. Berhasil → { "data": ... }, gagal → { "error": { "message": ... } }
 // Dokumen   : GET /api (ringkasan) dan GET /api/openapi.json (OpenAPI 3.1, tanpa kunci)
+// Hapus     : DELETE /items/{id}, /items?ids=a,b, /samples/{id}, /samples?ids=a,b,
+//             /projects/{project} (admin). Butuh kunci berizin hapus; data diarsipkan.
 // Logika data dipakai bersama server MCP (../_shared/monitoring.ts).
 // =====================================================================
 
@@ -21,14 +23,15 @@ import {
   serviceClient,
   STEP_ORDER,
 } from "../_shared/monitoring.ts";
+import { deleteItems, deleteProject, deleteSamples, MAX_DELETE } from "../_shared/deletions.ts";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const MAX_LIMIT = 1000;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-api-key, content-type, accept, x-client-info, apikey",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, DELETE, OPTIONS",
 };
 
 const json = (status: number, body: unknown) =>
@@ -59,7 +62,6 @@ function itemFilters(sp: URLSearchParams, project?: string): ItemFilters {
     langkah_berikutnya: sp.get("langkah_berikutnya")?.toUpperCase() ?? undefined,
     kebutuhan: sp.get("kebutuhan") ?? undefined,
     kelompok_koding: sp.get("kelompok_koding") ?? undefined,
-    pic: sp.get("pic") ?? undefined,
     selesai: bool(sp.get("selesai")),
     tanpa_link_file: bool(sp.get("tanpa_link_file")),
     limit: num(sp.get("limit"), "limit"),
@@ -76,9 +78,12 @@ const ENDPOINTS = [
   { path: "/projects/{project}/koding-groups", desc: "Kelompok koding + item. ?sertakan_sudah_diserahkan=false" },
   {
     path: "/items",
-    desc: "Cari item. Filter: project, q, brand, langkah_berikutnya, kebutuhan, kelompok_koding ('-' = tanpa), pic ('-' = tanpa), selesai, tanpa_link_file, limit (maks 1000), offset.",
+    desc: "Cari item. Filter: project, q, brand, langkah_berikutnya, kebutuhan, kelompok_koding ('-' = tanpa), selesai, tanpa_link_file, limit (maks 1000), offset.",
   },
   { path: "/samples", desc: "Sampel belum ada. Filter: brand, q, selesai." },
+  { path: "DELETE /items/{id} atau /items?ids=a,b", desc: `Hapus item (maks ${MAX_DELETE}). Butuh kunci berizin hapus; salinan disimpan di arsip.` },
+  { path: "DELETE /samples/{id} atau /samples?ids=a,b", desc: "Hapus sampel belum ada. Butuh kunci berizin hapus." },
+  { path: "DELETE /projects/{project}", desc: "Hapus project beserta semua item. Khusus kunci milik admin dengan izin hapus." },
 ];
 
 function openApi(base: string) {
@@ -96,20 +101,22 @@ function openApi(base: string) {
     q("langkah_berikutnya", "Langkah berikutnya.", { type: "string", enum: STEP_ORDER }),
     q("kebutuhan", "BUAT BARU, GANTI CODING, GANTI KEMASAN, PERBAIKI DESAIN, TIDAK PERLU, BELUM DITENTUKAN."),
     q("kelompok_koding", "Mis. 'KODING 2'; '-' untuk item tanpa kelompok."),
-    q("pic", "Potongan nama PIC (penanggung jawab); '-' untuk item tanpa PIC."),
     q("selesai", "true = kolom Selesai SUDAH; false = belum.", { type: "boolean" }),
     q("tanpa_link_file", "true = hanya item tanpa link file kemasan.", { type: "boolean" }),
     q("limit", `Maks. item per halaman (1–${MAX_LIMIT}, bawaan 100).`, { type: "integer", minimum: 1, maximum: MAX_LIMIT }),
     q("offset", "Lewati sejumlah item (paginasi).", { type: "integer", minimum: 0 }),
   ];
   const res = { "200": { description: "Berhasil. Isi ada di properti 'data'." }, "401": { description: "API key tidak valid." }, "404": { description: "Project tidak ditemukan." } };
+  const delRes = { ...res, "403": { description: "Kunci tidak punya izin hapus / bukan admin." } };
+  const idParam = { name: "id", in: "path", required: true, description: "Id baris.", schema: { type: "string" } };
+  const idsParam = { name: "ids", in: "query", required: true, description: `Daftar id dipisah koma (maks ${MAX_DELETE}).`, schema: { type: "string" } };
   return {
     openapi: "3.1.0",
     info: {
       title: "Monitoring Sisipan & Sampel API",
       version: VERSION,
       description:
-        "API baca-saja untuk data monitoring sisipan & sampel (EPI/AZH). 'langkah_berikutnya', 'status', dan 'status_desain' dihitung dengan aturan yang sama seperti aplikasi.",
+        "API untuk data monitoring sisipan & sampel (EPI/AZH): baca dengan kunci apa pun; hapus (DELETE) hanya dengan kunci berizin hapus, data yang dihapus diarsipkan. 'langkah_berikutnya', 'status', dan 'status_desain' dihitung dengan aturan yang sama seperti aplikasi.",
     },
     servers: [{ url: base }],
     security: [{ bearer: [] }, { apiKeyHeader: [] }, { apiKeyQuery: [] }],
@@ -129,7 +136,10 @@ function openApi(base: string) {
           responses: res,
         },
       },
-      "/projects/{project}": { get: { operationId: "getProject", summary: "Ringkasan project", parameters: [projectParam], responses: res } },
+      "/projects/{project}": {
+        get: { operationId: "getProject", summary: "Ringkasan project", parameters: [projectParam], responses: res },
+        delete: { operationId: "deleteProject", summary: "Hapus project beserta semua item (khusus admin, izin hapus)", parameters: [projectParam], responses: delRes },
+      },
       "/projects/{project}/items": {
         get: { operationId: "listProjectItems", summary: "Item dalam satu project", parameters: [projectParam, ...itemParams], responses: res },
       },
@@ -143,7 +153,9 @@ function openApi(base: string) {
       },
       "/items": {
         get: { operationId: "searchItems", summary: "Cari item lintas project", parameters: [q("project", "Nama/nomor/id project (opsional)."), ...itemParams], responses: res },
+        delete: { operationId: "deleteItems", summary: "Hapus beberapa item (izin hapus)", parameters: [idsParam], responses: delRes },
       },
+      "/items/{id}": { delete: { operationId: "deleteItem", summary: "Hapus satu item (izin hapus)", parameters: [idParam], responses: delRes } },
       "/samples": {
         get: {
           operationId: "listMissingSamples",
@@ -151,7 +163,9 @@ function openApi(base: string) {
           parameters: [q("brand", "Brand.", { type: "string", enum: ["EPI", "AZH"] }), q("q", "Potongan nama produk atau no batch."), q("selesai", "Filter selesai.", { type: "boolean" })],
           responses: res,
         },
+        delete: { operationId: "deleteSamples", summary: "Hapus beberapa sampel (izin hapus)", parameters: [idsParam], responses: delRes },
       },
+      "/samples/{id}": { delete: { operationId: "deleteSample", summary: "Hapus satu sampel (izin hapus)", parameters: [idParam], responses: delRes } },
     },
   };
 }
@@ -160,7 +174,7 @@ function openApi(base: string) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (req.method !== "GET") return fail(405, "API ini baca-saja: gunakan GET.");
+  if (req.method !== "GET" && req.method !== "DELETE") return fail(405, "Metode tidak didukung: gunakan GET (baca) atau DELETE (hapus).");
 
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
@@ -174,7 +188,7 @@ Deno.serve(async (req) => {
     return ok({
       nama: "Monitoring Sisipan & Sampel API",
       versi: VERSION,
-      akses: "baca-saja",
+      akses: "baca (semua kunci); hapus lewat DELETE (kunci berizin hapus, project khusus admin)",
       kunci: "Kirim API key lewat 'Authorization: Bearer <key>', 'X-API-Key: <key>', atau ?key=<key>. Buat di aplikasi: Pengaturan → Akses AI & API.",
       openapi: `${publicBase}/openapi.json`,
       endpoints: ENDPOINTS.map((e) => ({ url: `${publicBase}${e.path}`, keterangan: e.desc })),
@@ -191,6 +205,15 @@ Deno.serve(async (req) => {
     const [head, project, sub, ...rest] = route;
     if (rest.length) return fail(404, "Endpoint tidak ditemukan. Lihat GET /api untuk daftar endpoint.");
 
+    if (req.method === "DELETE") {
+      // DELETE langsung menghapus (sudah eksplisit); data tetap diarsipkan
+      const ids = project ? [project] : (sp.get("ids") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      if (head === "items" && !sub) return ok(await deleteItems(db, who, { item_ids: ids, konfirmasi: true }, "API"));
+      if (head === "samples" && !sub) return ok(await deleteSamples(db, who, { sample_ids: ids, konfirmasi: true }, "API"));
+      if (head === "projects" && project && !sub) return ok(await deleteProject(db, who, { project, konfirmasi: true }, "API"));
+      return fail(404, "Endpoint hapus tidak ditemukan. Lihat GET /api untuk daftar endpoint.");
+    }
+
     if (head === "projects" && !project) return ok(await listProjects(db, { sembunyikan_selesai: bool(sp.get("sembunyikan_selesai")) }));
     if (head === "projects" && project && !sub) return ok(await getProject(db, project));
     if (head === "projects" && sub === "items") return ok(await searchItems(db, itemFilters(sp, project), MAX_LIMIT));
@@ -202,6 +225,6 @@ Deno.serve(async (req) => {
     return fail(404, "Endpoint tidak ditemukan. Lihat GET /api untuk daftar endpoint.");
   } catch (e) {
     if (e instanceof InputError) return fail(e.status, e.message);
-    return fail(500, `Gagal mengambil data: ${e instanceof Error ? e.message : String(e)}`);
+    return fail(500, `Gagal memproses: ${e instanceof Error ? e.message : String(e)}`);
   }
 });
