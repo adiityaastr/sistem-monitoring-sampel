@@ -11,7 +11,7 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 | Halaman | Isi |
 | --- | --- |
 | **Project** | Kartu tiap Sisipan: jumlah item per tahap, progres sampel jadi, status Full Cetak dan Project Selesai. |
-| **Detail Project** | Tabel EPI dan AZH. Sel diedit langsung, filter per kolom, cari nama/batch, bulk edit, Rekap Monitoring, ekspor Excel. |
+| **Detail Project** | Tabel EPI dan AZH. Tiap item punya **PIC** (penanggung jawab, dipilih dari anggota tim aktif). Sel diedit langsung, filter per kolom, cari nama/batch, bulk edit, Rekap Monitoring, ekspor Excel. |
 | **List Koding** | Kelompokkan otomatis (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
 | **Sampel Belum Ada** | Tabel sampel yang belum ada, dengan filter dan edit langsung. |
 | **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Duplikat (project + brand + no batch) dilewati. |
@@ -50,6 +50,7 @@ Di kolom **Status Desain**, pilih *SUDAH ADA* atau *BELUM ADA* untuk menimpa has
 1. Di Supabase, buka **SQL Editor → New query**.
 2. Salin seluruh isi `supabase/migrations/20261125000000_init.sql`, tempel, lalu klik **Run**.
    Migrasi ini membuat tabel, Row Level Security, trigger audit (`updated_by`/`updated_at`), pilihan dropdown bawaan, dan Realtime untuk tabel `items`.
+   Lalu jalankan file migrasi lain di folder `supabase/migrations/` dengan cara yang sama, urut sesuai nama file (mis. `…_items_pic.sql` menambah kolom PIC).
 3. Buka `supabase/seed.sql` dan **ganti `admin@contoh.com` dengan email Anda**. Lalu jalankan file itu di SQL Editor dengan cara yang sama.
    Seed ini mendaftarkan Anda sebagai admin pertama dan mengisi contoh data SISIPAN 13. Kalau tidak mau data contoh, cukup jalankan bagian *1) Admin pertama*.
 
@@ -124,7 +125,7 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
   spesifikasi OpenAPI 3.1 di `/openapi.json`.
 - Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`.
   `{project}` boleh nama (`SISIPAN 13`), nomor (`13`), atau id. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`,
-  `kelompok_koding`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`.
+  `kelompok_koding`, `pic` (`-` = tanpa PIC), `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`.
 - Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`
 
 **Logika bersama.** Kedua fungsi memakai `supabase/functions/_shared/monitoring.ts`, plus salinan `src/lib/rules.ts` & `koding.ts`

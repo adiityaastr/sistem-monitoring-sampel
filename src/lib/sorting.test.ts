@@ -30,6 +30,7 @@ function item(p: Partial<Item>): Item {
     selesai: 'BELUM',
     catatan: null,
     catatan_sampel: null,
+    pic: null,
     created_at: '',
     ...p,
   } as Item;

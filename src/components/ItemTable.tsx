@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BULK_COLUMNS, cellText, DESAIN_OPTIONS, ITEM_COLUMNS, type ItemColumn } from '../lib/columns';
 import { derive, sortItems, type Derived } from '../lib/rules';
 import type { Item } from '../lib/types';
-import { DateCell, DesainCell, KelompokSelect, LinkCell, SelectCell, TextCell } from './cells';
+import { DateCell, DesainCell, KelompokSelect, LinkCell, PicSelect, SelectCell, TextCell } from './cells';
 import type { KelompokOptions } from '../lib/koding';
 import { useOptions } from './OptionsProvider';
 import { Badge, Button, inputCls } from './ui';
@@ -17,6 +17,7 @@ const GROUP_ACCENT: Record<string, string> = {
   Koding: 'border-sky-400',
   Produksi: 'border-amber-400',
   Selesai: 'border-emerald-400',
+  PIC: 'border-teal-400',
   Ringkasan: 'border-slate-800',
   Catatan: 'border-slate-300',
 };
@@ -37,7 +38,7 @@ interface Props {
 }
 
 export function ItemTable({ items, search, onPatch, selected, setSelected, kelompok, sort, onSortChange }: Props) {
-  const { options } = useOptions();
+  const { options, picOptions } = useOptions();
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [showFilters, setShowFilters] = useState(false);
 
@@ -224,7 +225,7 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
                       key={c.key}
                       className={`border-b border-slate-200/70 px-1.5 py-1.5 align-middle ${c.key === 'nama_produk' ? `sticky left-10 z-[5] shadow-[1px_0_0_#e2e8f0] ${rowBg}` : rowBg}`}
                     >
-                      <Cell col={c} item={it} d={d} options={c.kategori ? options[c.kategori] : []} onPatch={onPatch} kelompok={kelompok} />
+                      <Cell col={c} item={it} d={d} options={c.type === 'pic' ? picOptions : c.kategori ? options[c.kategori] : []} onPatch={onPatch} kelompok={kelompok} />
                       {c.key === 'nama_produk' && (
                         <div className="mt-0.5 px-2 print:hidden" title="Langkah berikutnya">
                           <Badge value={d.langkah} className="!text-[11px]" />
@@ -243,7 +244,7 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
 }
 
 function isChoiceFilter(c: ItemColumn) {
-  return c.type === 'select' || c.type === 'computed' || c.type === 'desain' || c.type === 'kelompok';
+  return c.type === 'select' || c.type === 'computed' || c.type === 'desain' || c.type === 'kelompok' || c.type === 'pic';
 }
 
 function FilterInput({ col, value, values, onChange }: { col: ItemColumn; value: string; values: string[]; onChange: (v: string) => void }) {
@@ -286,6 +287,8 @@ function Cell({ col, item, d, options, onPatch, kelompok }: { col: ItemColumn; i
       return <KelompokSelect value={item.kelompok_koding} labels={kelompok.labels} next={kelompok.next} onSave={save} label={label} />;
     case 'select':
       return <SelectCell value={item[col.field!] as string | null} options={options} onSave={save} label={label} />;
+    case 'pic':
+      return <PicSelect value={item.pic} options={options} onSave={save} label={label} />;
     case 'link':
       return <LinkCell value={item.file_kemasan} onSave={save} label={label} />;
     case 'date':
@@ -316,14 +319,22 @@ export function BulkBar({
   onDelete: () => Promise<void>;
   kelompok: KelompokOptions;
 }) {
-  const { options } = useOptions();
+  const { options, picOptions } = useOptions();
   const [key, setKey] = useState(BULK_COLUMNS.find((c) => c.key === 'kemasan')!.key);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const col = BULK_COLUMNS.find((c) => c.key === key)!;
 
   const choices =
-    col.type === 'desain' ? DESAIN_OPTIONS : col.type === 'kelompok' ? [...kelompok.labels, kelompok.next] : col.kategori ? options[col.kategori] : null;
+    col.type === 'desain'
+      ? DESAIN_OPTIONS
+      : col.type === 'kelompok'
+        ? [...kelompok.labels, kelompok.next]
+        : col.type === 'pic'
+          ? picOptions
+          : col.kategori
+            ? options[col.kategori]
+            : null;
 
   const apply = async () => {
     setBusy(true);
@@ -378,7 +389,7 @@ export function BulkBar({
           <span className="w-16 shrink-0 text-slate-400 sm:w-auto">menjadi</span>
           {choices ? (
             <select aria-label="Nilai baru" className={`${selectCls} flex-1 sm:flex-none`} value={value} onChange={(e) => setValue(e.target.value)}>
-              <option value="">{col.type === 'desain' ? '(Otomatis)' : col.type === 'kelompok' ? '(tanpa kelompok)' : '(kosong)'}</option>
+              <option value="">{col.type === 'desain' ? '(Otomatis)' : col.type === 'kelompok' ? '(tanpa kelompok)' : col.type === 'pic' ? '(tanpa PIC)' : '(kosong)'}</option>
               {choices.map((o) => (
                 <option key={o} value={o}>
                   {col.type === 'kelompok' && o === kelompok.next ? `+ ${o} (kelompok baru)` : o}

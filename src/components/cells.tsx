@@ -91,6 +91,32 @@ export function KelompokSelect({
   );
 }
 
+/**
+ * PIC: dipilih dari anggota tim yang aktif. Nama lama yang sudah tidak ada
+ * di daftar (anggota nonaktif/diganti nama) tetap tampil apa adanya.
+ */
+export function PicSelect({ value, options, onSave, label }: { value: string | null; options: string[]; onSave: (v: string | null) => void; label: string }) {
+  const v = value ?? '';
+  const opts = v && !options.includes(v) ? [...options, v] : options;
+  const tone = v ? 'bg-teal-50 text-teal-900 ring-teal-600/30' : 'bg-white text-slate-500 ring-slate-300';
+  return (
+    <select
+      aria-label={label}
+      title={v && !options.includes(v) ? `"${v}" bukan anggota tim aktif` : undefined}
+      className={`${selectBase} ${chevron} ${tone} max-w-full`}
+      value={v}
+      onChange={(e) => onSave(e.target.value || null)}
+    >
+      <option value="">— pilih PIC —</option>
+      {opts.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** STATUS DESAIN: tampil hasil hitungan; pilihan mengisi status_desain_manual. */
 export function DesainCell({ computed, manual, onSave, label }: { computed: string; manual: string | null; onSave: (v: string | null) => void; label: string }) {
   return (

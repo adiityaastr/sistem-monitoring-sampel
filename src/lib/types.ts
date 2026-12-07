@@ -41,6 +41,8 @@ export interface Item {
   selesai: string | null;
   catatan: string | null;
   catatan_sampel: string | null;
+  /** PIC (penanggung jawab): nama anggota tim */
+  pic: string | null;
   updated_by?: string | null;
   updated_at?: string;
 }

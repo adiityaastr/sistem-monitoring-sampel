@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { fetchOptions } from '../lib/data';
-import type { MasterOption, OptionKategori } from '../lib/types';
+import { fetchMembers, fetchOptions } from '../lib/data';
+import type { MasterOption, OptionKategori, TeamMember } from '../lib/types';
 
 /** Cadangan bila tabel master_options kosong / gagal dimuat. */
 export const DEFAULT_OPTIONS: Record<OptionKategori, string[]> = {
@@ -27,23 +27,29 @@ export const SYSTEM_VALUES: Partial<Record<OptionKategori, string[]>> = {
   status_sampel: ['SAMPEL JADI'],
 };
 
+/** Nama yang ditampilkan & disimpan sebagai PIC: nama anggota, atau email bila nama kosong. */
+export function picName(m: Pick<TeamMember, 'nama' | 'email'>): string {
+  return m.nama?.trim() || m.email;
+}
+
 interface OptionsState {
   raw: MasterOption[];
   options: Record<OptionKategori, string[]>;
+  /** pilihan PIC = anggota tim yang aktif */
+  picOptions: string[];
   reload: () => Promise<void>;
 }
 
-const Ctx = createContext<OptionsState>({ raw: [], options: DEFAULT_OPTIONS, reload: async () => {} });
+const Ctx = createContext<OptionsState>({ raw: [], options: DEFAULT_OPTIONS, picOptions: [], reload: async () => {} });
 
 export function OptionsProvider({ children }: { children: ReactNode }) {
   const [raw, setRaw] = useState<MasterOption[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>([]);
 
   const reload = useCallback(async () => {
-    try {
-      setRaw(await fetchOptions());
-    } catch {
-      setRaw([]);
-    }
+    const [opts, mems] = await Promise.allSettled([fetchOptions(), fetchMembers()]);
+    setRaw(opts.status === 'fulfilled' ? opts.value : []);
+    setMembers(mems.status === 'fulfilled' ? mems.value : []);
   }, []);
 
   useEffect(() => {
@@ -59,7 +65,12 @@ export function OptionsProvider({ children }: { children: ReactNode }) {
     return out;
   }, [raw]);
 
-  return <Ctx.Provider value={{ raw, options, reload }}>{children}</Ctx.Provider>;
+  const picOptions = useMemo(
+    () => [...new Set(members.filter((m) => m.aktif).map(picName))].sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' })),
+    [members],
+  );
+
+  return <Ctx.Provider value={{ raw, options, picOptions, reload }}>{children}</Ctx.Provider>;
 }
 
 export const useOptions = () => useContext(Ctx);

@@ -1,7 +1,7 @@
 import type { Item, OptionKategori } from './types';
 import { derive, type Derived } from './rules';
 
-export type ColType = 'text' | 'select' | 'link' | 'date' | 'computed' | 'desain' | 'kelompok';
+export type ColType = 'text' | 'select' | 'link' | 'date' | 'computed' | 'desain' | 'kelompok' | 'pic';
 
 export interface ItemColumn {
   key: string;
@@ -25,6 +25,7 @@ export const ITEM_COLUMNS: ItemColumn[] = [
   { key: 'no_batch', label: 'No Batch', group: 'Identitas', type: 'text', field: 'no_batch', width: 'min-w-[120px]' },
   { key: 'tanggal_batch', label: 'Tgl Batch', group: 'Identitas', type: 'computed', width: 'min-w-[96px]' },
   { key: 'sediaan', label: 'Sediaan', group: 'Identitas', type: 'select', field: 'sediaan', kategori: 'sediaan', width: 'min-w-[130px]' },
+  { key: 'pic', label: 'PIC', group: 'PIC', type: 'pic', field: 'pic', width: 'min-w-[140px]' },
   { key: 'kebutuhan', label: 'Kebutuhan', group: 'Kebutuhan', type: 'select', field: 'kebutuhan', kategori: 'kebutuhan', width: 'min-w-[150px]' },
   { key: 'cek_kemasan', label: 'Cek Kemasan', group: 'Kebutuhan', type: 'select', field: 'cek_kemasan', kategori: 'status', width: 'min-w-[110px]' },
   { key: 'status_desain', label: 'Status Desain', group: 'Desain', type: 'desain', field: 'status_desain_manual', width: 'min-w-[130px]' },

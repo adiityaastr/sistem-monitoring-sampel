@@ -43,6 +43,17 @@ describe('impor Excel', () => {
     expect(p.items[1].kebutuhan).toBeNull();
   });
 
+  it('membaca kolom PIC apa adanya (tidak diubah ke huruf besar)', () => {
+    const grid = g([
+      ['EPI'],
+      ['NAMA PRODUK', 'NO BATCH', 'PIC'],
+      ['MADU', 'M 130426', ' Adit '],
+      ['SIRUP', 'S 130426', ''],
+    ]);
+    const [p] = parseGrids([{ name: 'PROJECT_SISIPAN_1', grid }]).projects;
+    expect(p.items.map((i) => i.pic)).toEqual(['Adit', null]);
+  });
+
   it('membaca sheet sampel yang belum ada dengan kolom BRAND', () => {
     const res = parseGrids([
       {

@@ -24,7 +24,7 @@ export class InputError extends Error {
 export const ITEM_COLS =
   "id,project_id,brand,nama_produk,gramasi,no_batch,sediaan,kebutuhan,cek_kemasan,status_desain_manual,file_kemasan,kemasan,kelompok_koding," +
   "diserahkan_ke_koding,tanggal_diserahkan_koding,koding_kemasan,tanggal_terima_koding,diserahkan_ke_produksi,tanggal_diserahkan," +
-  "status_sampel,tanggal_terima_produksi,selesai,catatan,catatan_sampel,updated_by,updated_at";
+  "status_sampel,tanggal_terima_produksi,selesai,catatan,catatan_sampel,pic,updated_by,updated_at";
 
 export function serviceClient(): SupabaseClient {
   return createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -129,6 +129,7 @@ export function itemView(it: Row, projectName?: string): Json {
     no_batch: it.no_batch,
     tanggal_batch: d.tanggalBatch || null,
     sediaan: it.sediaan,
+    pic: it.pic,
     kebutuhan: it.kebutuhan,
     langkah_berikutnya: d.langkah,
     status: d.status,
@@ -237,6 +238,8 @@ export interface ItemFilters {
   langkah_berikutnya?: string;
   kebutuhan?: string;
   kelompok_koding?: string;
+  /** potongan nama PIC; '-' = item tanpa PIC */
+  pic?: string;
   selesai?: boolean;
   tanpa_link_file?: boolean;
   limit?: number;
@@ -260,6 +263,10 @@ export async function searchItems(db: SupabaseClient, f: ItemFilters, maxLimit =
   if (f.kelompok_koding) {
     const k = norm(f.kelompok_koding);
     items = items.filter((i) => (k === "-" ? !norm(i.kelompok_koding) : norm(i.kelompok_koding) === k));
+  }
+  if (f.pic) {
+    const pic = norm(f.pic);
+    items = items.filter((i) => (pic === "-" ? !norm(i.pic) : norm(i.pic).includes(pic)));
   }
   if (typeof f.selesai === "boolean") items = items.filter((i) => isSudah(i.selesai) === f.selesai);
   if (f.tanpa_link_file) items = items.filter(noLink);
@@ -287,6 +294,7 @@ export async function getKodingGroups(db: SupabaseClient, ref: unknown, sertakan
     gramasi: i.gramasi,
     no_batch: i.no_batch,
     sediaan: i.sediaan,
+    pic: i.pic,
     file_kemasan: i.file_kemasan,
     diserahkan_ke_koding: i.diserahkan_ke_koding,
     tgl_serah_ke_koding: i.tanggal_diserahkan_koding,

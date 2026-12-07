@@ -230,9 +230,9 @@ export function ProjectDetailPage() {
 type NewItem = Parameters<typeof insertItems>[0][number];
 
 function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose: () => void; onSave: (row: Omit<NewItem, 'project_id'>) => Promise<void> }) {
-  const { options } = useOptions();
+  const { options, picOptions } = useOptions();
   const toast = useToast();
-  const [form, setForm] = useState({ brand: 'EPI' as Brand, nama_produk: '', gramasi: '', no_batch: '', sediaan: '', kebutuhan: '' });
+  const [form, setForm] = useState({ brand: 'EPI' as Brand, nama_produk: '', gramasi: '', no_batch: '', sediaan: '', kebutuhan: '', pic: '' });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -268,6 +268,7 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
         selesai: 'BELUM',
         catatan: null,
         catatan_sampel: null,
+        pic: form.pic || null,
       });
       if (keepOpen) setForm((f) => ({ ...f, no_batch: '' }));
       else onClose();
@@ -323,16 +324,22 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
             ))}
           </select>
         </Field>
-        <div className="col-span-2">
-          <Field label="Kebutuhan">
-            <select className={inputCls} value={form.kebutuhan} onChange={set('kebutuhan')}>
-              <option value="">Belum ditentukan</option>
-              {options.kebutuhan.map((o) => (
-                <option key={o}>{o}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
+        <Field label="Kebutuhan">
+          <select className={inputCls} value={form.kebutuhan} onChange={set('kebutuhan')}>
+            <option value="">Belum ditentukan</option>
+            {options.kebutuhan.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="PIC">
+          <select className={inputCls} value={form.pic} onChange={set('pic')}>
+            <option value="">Belum ada PIC</option>
+            {picOptions.map((o) => (
+              <option key={o}>{o}</option>
+            ))}
+          </select>
+        </Field>
       </div>
     </Modal>
   );

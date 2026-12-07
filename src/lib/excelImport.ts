@@ -92,6 +92,8 @@ const HEADER_ALIASES: Record<string, Field> = {
   'CATATAN': 'catatan',
   'KETERANGAN': 'catatan',
   'CATATAN SAMPEL': 'catatan_sampel',
+  'PIC': 'pic',
+  'PENANGGUNG JAWAB': 'pic',
 };
 
 /** Field yang nilainya pilihan (disimpan huruf besar). */
@@ -276,6 +278,7 @@ export function parseProjectGrid(sheet: string, grid: Grid): ParsedProject {
       selesai: v.selesai ?? 'BELUM',
       catatan: v.catatan ?? null,
       catatan_sampel: v.catatan_sampel ?? null,
+      pic: v.pic ?? null,
     });
   }
 

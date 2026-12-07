@@ -69,6 +69,7 @@ export const ITEM_FIELDS: Record<string, Kind & { desc: string }> = {
   selesai: { kind: "option", kategori: "status", desc: "Item selesai?" },
   catatan: { kind: "text", desc: "Catatan." },
   catatan_sampel: { kind: "text", desc: "Catatan sampel." },
+  pic: { kind: "text", desc: "PIC (penanggung jawab) item: nama anggota tim, mis. 'Adit'; null = tanpa PIC." },
 };
 
 /** Nama yang dipakai di hasil baca → nama kolom database. */

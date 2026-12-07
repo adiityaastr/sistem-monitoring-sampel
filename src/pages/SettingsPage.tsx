@@ -166,6 +166,7 @@ function AddOption({ onAdd }: { onAdd: (v: string) => void }) {
 function MembersSection() {
   const { isAdmin, member: me } = useAuth();
   const toast = useToast();
+  const { reload: reloadOptions } = useOptions();
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState('');
@@ -184,6 +185,7 @@ function MembersSection() {
     try {
       await fn();
       await load();
+      reloadOptions(); // pilihan PIC ikut daftar anggota
       toast(ok);
       return true;
     } catch (e) {
