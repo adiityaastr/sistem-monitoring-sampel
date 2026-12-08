@@ -1,8 +1,14 @@
 export type Brand = 'EPI' | 'AZH';
 export const BRANDS: Brand[] = ['EPI', 'AZH'];
 
+/** Status sampel pertinggal (terpisah dari status produksi sampel). Urutan = urutan pilihan. */
+export const SAMPEL_PERTINGGAL = ['BELUM DICEK', 'ADA', 'TIDAK ADA', 'TIDAK BERLAKU'] as const;
+export type SampelPertinggal = (typeof SAMPEL_PERTINGGAL)[number];
+
 export interface Project {
   id: string;
+  /** satu project hanya untuk satu brand */
+  brand: Brand;
   nama: string;
   link_folder_desain: string | null;
   full_cetak: string;
@@ -38,6 +44,10 @@ export interface Item {
   /** tanggal sampel diterima dari produksi */
   tanggal_terima_produksi: string | null;
   status_sampel: string | null;
+  /** Tanggal CPB (YYYY-MM-DD) */
+  tanggal_cpb: string | null;
+  /** status sampel pertinggal */
+  sampel_pertinggal: SampelPertinggal;
   selesai: string | null;
   catatan: string | null;
   catatan_sampel: string | null;

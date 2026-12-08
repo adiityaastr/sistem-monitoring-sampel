@@ -2,8 +2,8 @@ import { norm } from './rules';
 
 export type Tone = 'green' | 'red' | 'yellow' | 'blue' | 'gray' | 'violet';
 
-const GREEN = new Set(['SUDAH', 'SELESAI', 'SUDAH ADA', 'AMAN', 'SAMPEL JADI', 'SUDAH DICETAK']);
-const RED = new Set(['BELUM', 'BELUM ADA', 'BUAT DESAIN DULU', 'BELUM DITENTUKAN', 'CEK KEMASAN DANAMON', 'BELUM DIBUAT']);
+const GREEN = new Set(['SUDAH', 'SELESAI', 'SUDAH ADA', 'AMAN', 'SAMPEL JADI', 'SUDAH DICETAK', 'ADA']);
+const RED = new Set(['BELUM', 'BELUM ADA', 'BUAT DESAIN DULU', 'BELUM DITENTUKAN', 'CEK KEMASAN DANAMON', 'BELUM DIBUAT', 'TIDAK ADA']);
 const YELLOW = new Set(['TUNGGU KODING', 'TUNGGU SAMPEL DARI PRODUKSI', 'PROSES PRODUKSI', 'PROSES CETAK', 'PERLU CETAK']);
 const BLUE = new Set(['SIAP DISERAHKAN KE PRODUKSI', 'SERAHKAN KE KODING']);
 
@@ -18,7 +18,8 @@ export function toneOf(value: string | null | undefined): Tone {
   if (RED.has(v)) return 'red';
   if (YELLOW.has(v) || v.startsWith('PROSES ') || v.startsWith('TUNGGU')) return 'yellow';
   if (BLUE.has(v) || v.startsWith('SIAP')) return 'blue';
-  if (v === 'SISIPAN TAMBAHAN') return 'violet';
+  if (v === 'SISIPAN TAMBAHAN' || v === 'TIDAK BERLAKU') return 'violet';
+  // BELUM DICEK (sampel pertinggal) sengaja abu-abu: belum ada informasi
   return 'gray';
 }
 

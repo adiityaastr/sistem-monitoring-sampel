@@ -306,7 +306,7 @@ Warna status konsisten (selalu disertai teks):
 
 ## 25. Urutan implementasi
 
-### Tahap 1 — paling mendesak
+### Tahap 1 — paling mendesak (selesai 08/12/2026)
 
 1. Satu proyek hanya untuk satu brand.
 2. Pisahkan proyek AZH dan EPI.
@@ -339,6 +339,10 @@ Warna status konsisten (selalu disertai teks):
 - Import Excel dengan pratinjau; duplikat project + brand + no batch dilewati.
 - Hapus lewat MCP/REST API dengan izin khusus dan arsip di tabel `deleted_records`.
 - Pengelompokan koding otomatis lewat MCP dengan pratinjau sebelum disimpan.
+- Tahap 1 lengkap: brand per project (dijaga database), pencarian global (web, MCP `global_search`, REST `/search`),
+  cek duplikat brand + no batch lintas project, kolom Tanggal CPB, status sampel pertinggal, dan pratinjau wajib
+  untuk ubah/hapus massal, kelompokkan otomatis, serta tambah/ubah massal lewat MCP.
+  Project yang ada sudah satu brand (SISIPAN 13 = EPI, SISIPAN 14 = AZH), jadi tidak ada item yang dipindah.
 
 ## Rekomendasi akhir
 

@@ -10,12 +10,20 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 
 | Halaman | Isi |
 | --- | --- |
-| **Project** | Kartu tiap Sisipan: jumlah item per tahap, progres sampel jadi, status Full Cetak dan Project Selesai. |
-| **Detail Project** | Tabel EPI dan AZH. Tiap item punya **PIC** (penanggung jawab, dipilih dari daftar PIC di Pengaturan → Pilihan dropdown). Sel diedit langsung, filter per kolom, cari nama/batch, bulk edit, Rekap Monitoring, ekspor Excel. |
-| **List Koding** | Kelompokkan otomatis (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
+| **Project** | Kartu tiap project, dikelompokkan per brand (AZH / EPI): jumlah item per tahap, progres, status Full Cetak dan Project Selesai. |
+| **Cari** | Pencarian global ke semua project AZH & EPI (aktif dan selesai), Sampel Belum Ada, dan arsip data terhapus. Cari nama produk, no batch, gramasi, PIC, kelompok koding, Tanggal CPB, status, atau catatan; hasil menyebut lokasi datanya. Filter brand, project, sampel pertinggal, selesai. |
+| **Detail Project** | Tabel item project (satu brand). Tiap item punya **PIC**, **Tanggal CPB**, dan **Sampel Pertinggal**. Sel diedit langsung, filter per kolom, cari nama/batch, ubah/hapus massal dengan pratinjau, Rekap Monitoring, ekspor Excel. |
+| **List Koding** | Kelompokkan otomatis dengan pratinjau (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
 | **Sampel Belum Ada** | Tabel sampel yang belum ada, dengan filter dan edit langsung. |
-| **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Duplikat (project + brand + no batch) dilewati. |
+| **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Tiap blok brand menjadi project sendiri (`EPI — SISIPAN x`, `AZH — SISIPAN x`). Batch yang sudah ada (brand + no batch, di project mana pun) dilewati. |
 | **Pengaturan** | Kelola pilihan dropdown (master_options) dan anggota tim. |
+
+### Aturan data
+
+- **Satu project = satu brand.** Brand dipilih saat project dibuat dan selalu tampil di nama project (`AZH — SISIPAN 14`). Nama project unik per brand, jadi `AZH — SISIPAN 14` dan `EPI — SISIPAN 14` boleh ada bersamaan. Database menolak item yang brand-nya berbeda dari brand project, dan brand project terkunci setelah berisi item.
+- **Cek duplikat lintas project.** Identitas batch = brand + no batch (huruf besar, spasi dirapikan). Saat menambah item, impor, atau lewat MCP, batch yang sudah ada di project lain ditampilkan lokasinya; tambah item manual baru tersimpan setelah dikonfirmasi, impor dan MCP melewatinya.
+- **Sampel pertinggal** (`BELUM DICEK` / `ADA` / `TIDAK ADA` / `TIDAK BERLAKU`) terpisah dari Status Sampel produksi dan tidak memengaruhi Langkah Berikutnya. Item baru otomatis `BELUM DICEK`.
+- **Pratinjau wajib untuk perubahan massal.** Ubah massal, hapus massal, dan kelompokkan otomatis menampilkan daftar item beserta nilai lama → baru sebelum disimpan. Lewat MCP, tambah/ubah lebih dari satu baris hanya menghasilkan pratinjau sampai dipanggil ulang dengan `simpan=true`.
 
 ### Aturan otomatis
 
@@ -114,11 +122,18 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 
 **MCP untuk asisten AI** (Claude, ChatGPT, Cursor, VS Code, dll.)
 - Alamat: `https://<project-ref>.supabase.co/functions/v1/mcp` (Streamable HTTP, fungsi `supabase/functions/mcp`).
-- Tools: `list_projects`, `get_project`, `search_items`, `get_koding_groups`, `list_missing_samples`.
+- Tools: `list_projects`, `get_project`, `search_items`, `global_search`, `get_koding_groups`, `list_missing_samples`.
+- Parameter `project` menerima id, label (`AZH — SISIPAN 14`, `AZH SISIPAN 14`, `AZH 14`), atau nama/nomor saja bila hanya cocok dengan
+  satu project; bila nama sama ada di dua brand, sertakan brand (atau parameter `brand`).
+- `global_search`: `query` (min. 2 huruf) plus filter `brand`, `project`, `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`.
+  Mencari di item semua project, nama project, dan arsip `deleted_records`; tiap hasil menyebut lokasinya dan kolom yang cocok (`cocok_di`).
 - Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**):
-  `create_project`, `update_project`, `add_items`, `update_items`, `auto_group_koding` (pratinjau dulu, simpan dengan `simpan=true`),
-  `add_missing_samples`, `update_missing_samples`. Nilai divalidasi seperti di aplikasi (pilihan dropdown, `KODING n`, tanggal `YYYY-MM-DD`)
-  dan setiap perubahan tercatat di `updated_by` sebagai `<email> (via AI)`. Logika tulis ada di `_shared/mutations.ts`.
+  `create_project` (wajib `brand`), `update_project` (brand tidak bisa diubah), `add_items`, `update_items`, `auto_group_koding`,
+  `add_missing_samples`, `update_missing_samples`. Lebih dari satu baris = pratinjau dulu (tidak ada yang tersimpan), simpan dengan
+  `simpan=true` setelah pengguna setuju. `add_items` memakai brand project bila `brand` tidak diisi, menolak brand yang berbeda, dan
+  melewati batch yang sudah ada di project mana pun (kecuali `izinkan_duplikat_lintas_proyek=true` untuk project lain).
+  Kolom baru yang bisa diisi: `tanggal_cpb` (YYYY-MM-DD) dan `sampel_pertinggal`. Nilai divalidasi seperti di aplikasi (pilihan dropdown,
+  `KODING n`, tanggal `YYYY-MM-DD`) dan setiap perubahan tercatat di `updated_by` sebagai `<email> (via AI)`. Logika tulis ada di `_shared/mutations.ts`.
 - Tools hapus (hanya untuk API key yang dicentang **Izinkan menghapus data**): `delete_items`, `delete_missing_samples`, dan
   `delete_project` (khusus kunci milik admin; ikut menghapus semua item project). Selalu dua langkah: tanpa `konfirmasi=true`
   hanya pratinjau, baru terhapus setelah dipanggil lagi dengan `konfirmasi=true`. Maks 200 baris per panggilan.
@@ -126,9 +141,11 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 **REST API** (Excel/Power BI, Google Sheets, skrip, aplikasi lain)
 - Basis: `https://<project-ref>.supabase.co/functions/v1/api` (fungsi `supabase/functions/api`). Buka tanpa kunci untuk daftar endpoint;
   spesifikasi OpenAPI 3.1 di `/openapi.json`.
-- Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`.
-  `{project}` boleh nama (`SISIPAN 13`), nomor (`13`), atau id. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`,
-  `kelompok_koding`, `pic` (`-` = tanpa PIC), `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`.
+- Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`, `/search`.
+  `{project}` boleh id, label (`AZH — SISIPAN 14`), atau nama/nomor bila hanya satu project yang cocok; tambahkan `?brand=AZH` bila nama
+  sama ada di dua brand. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`, `kelompok_koding`, `pic` (`-` = tanpa PIC),
+  `sampel_pertinggal`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`. `/search?q=…` = pencarian global
+  (filter `brand`, `project`, `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`).
 - Endpoint (DELETE, butuh kunci berizin hapus; langsung menghapus tanpa pratinjau): `/items/{id}` atau `/items?ids=a,b`,
   `/samples/{id}` atau `/samples?ids=a,b`, `/projects/{project}` (khusus admin). Kunci tanpa izin mendapat HTTP 403.
 - Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`

@@ -2,7 +2,9 @@
  * Impor dari file Excel lama (Google Sheet yang diunduh sebagai .xlsx).
  *
  * Struktur yang dikenali:
- * - Sheet "PROJECT_SISIPAN_x": satu project. Berisi blok EPI dan AZH.
+ * - Sheet "PROJECT_SISIPAN_x": berisi blok EPI dan AZH. Karena satu project
+ *   hanya untuk satu brand, tiap brand menjadi project sendiri
+ *   ("EPI — SISIPAN x" dan "AZH — SISIPAN x").
  *   Tiap blok diawali baris penanda (sel "EPI" / "AZH"), lalu baris
  *   header (mengandung "NAMA PRODUK" dan "BATCH"), lalu baris data.
  *   Bila header punya kolom "BRAND", nilai itu yang dipakai.
@@ -13,7 +15,7 @@
  * Kolom hasil hitungan (STATUS, LANGKAH BERIKUTNYA, TGL BATCH, STATUS
  * DESAIN) diabaikan karena dihitung ulang di aplikasi.
  */
-import type { Brand, ItemInput, SampleMissing } from './types';
+import { BRANDS, SAMPEL_PERTINGGAL, type Brand, type ItemInput, type SampelPertinggal, type SampleMissing } from './types';
 import { norm } from './rules';
 
 export interface Cell {
@@ -27,7 +29,10 @@ export type ItemRow = Omit<ItemInput, 'project_id'>;
 export type SampleRow = Omit<SampleMissing, 'id'>;
 
 export interface ParsedProject {
+  /** kunci unik di file: "<sheet>|<brand>" */
+  key: string;
   sheet: string;
+  brand: Brand;
   nama: string;
   link_folder_desain: string | null;
   full_cetak: string | null;
@@ -92,6 +97,13 @@ const HEADER_ALIASES: Record<string, Field> = {
   'CATATAN': 'catatan',
   'KETERANGAN': 'catatan',
   'CATATAN SAMPEL': 'catatan_sampel',
+  'TANGGAL CPB': 'tanggal_cpb',
+  'TGL CPB': 'tanggal_cpb',
+  'CPB': 'tanggal_cpb',
+  'SAMPEL PERTINGGAL': 'sampel_pertinggal',
+  'SAMPLE PERTINGGAL': 'sampel_pertinggal',
+  'STATUS SAMPEL PERTINGGAL': 'sampel_pertinggal',
+  'PERTINGGAL': 'sampel_pertinggal',
   'PIC': 'pic',
   'PENANGGUNG JAWAB': 'pic',
 };
@@ -99,11 +111,18 @@ const HEADER_ALIASES: Record<string, Field> = {
 /** Field yang nilainya pilihan (disimpan huruf besar). */
 const UPPER_FIELDS = new Set<Field>([
   'brand', 'no_batch', 'sediaan', 'kebutuhan', 'cek_kemasan', 'kemasan', 'kelompok_koding',
-  'diserahkan_ke_koding', 'koding_kemasan', 'diserahkan_ke_produksi', 'status_sampel', 'selesai',
+  'diserahkan_ke_koding', 'koding_kemasan', 'diserahkan_ke_produksi', 'status_sampel', 'selesai', 'sampel_pertinggal',
 ]);
 
 const LINK_FIELDS = new Set<Field>(['file_kemasan']);
-const DATE_FIELDS = new Set<Field>(['tanggal_diserahkan', 'tanggal_diserahkan_koding', 'tanggal_terima_koding', 'tanggal_terima_produksi']);
+const DATE_FIELDS = new Set<Field>(['tanggal_diserahkan', 'tanggal_diserahkan_koding', 'tanggal_terima_koding', 'tanggal_terima_produksi', 'tanggal_cpb']);
+
+function pertinggalValue(v: string | null | undefined, rowNumber: number, warnings: string[]): SampelPertinggal {
+  if (!v) return 'BELUM DICEK';
+  if ((SAMPEL_PERTINGGAL as readonly string[]).includes(v)) return v as SampelPertinggal;
+  warnings.push(`Baris ${rowNumber}: sampel pertinggal "${v}" tidak dikenali (pilihan: ${SAMPEL_PERTINGGAL.join(', ')}), diisi BELUM DICEK.`);
+  return 'BELUM DICEK';
+}
 
 function headerKey(v: unknown): string {
   return norm(String(v ?? '').replace(/[^A-Za-z0-9 ]+/g, ' '));
@@ -244,7 +263,8 @@ function findMeta(grid: Grid, labels: string[]): Cell | null {
   return null;
 }
 
-export function parseProjectGrid(sheet: string, grid: Grid): ParsedProject {
+/** Satu sheet project → satu project per brand yang ada isinya. */
+export function parseProjectGrid(sheet: string, grid: Grid): ParsedProject[] {
   const warnings: string[] = [];
   const items: ItemRow[] = [];
 
@@ -279,6 +299,8 @@ export function parseProjectGrid(sheet: string, grid: Grid): ParsedProject {
       catatan: v.catatan ?? null,
       catatan_sampel: v.catatan_sampel ?? null,
       pic: v.pic ?? null,
+      tanggal_cpb: v.tanggal_cpb ?? null,
+      sampel_pertinggal: pertinggalValue(v.sampel_pertinggal, rec.rowNumber, warnings),
     });
   }
 
@@ -286,15 +308,23 @@ export function parseProjectGrid(sheet: string, grid: Grid): ParsedProject {
   const full = findMeta(grid, ['FULL CETAK']);
   const done = findMeta(grid, ['PROJECT SELESAI']);
 
-  return {
-    sheet,
-    nama: projectNameFromSheet(sheet),
+  const nama = projectNameFromSheet(sheet);
+  const meta = {
     link_folder_desain: link ? link.link || text(link) || null : null,
     full_cetak: full ? norm(text(full)) || null : null,
     project_selesai: done ? norm(text(done)) || null : null,
-    items,
-    warnings,
   };
+  const out = BRANDS.filter((b) => items.some((i) => i.brand === b)).map((brand) => ({
+    key: `${sheet}|${brand}`,
+    sheet,
+    brand,
+    nama,
+    ...meta,
+    items: items.filter((i) => i.brand === brand),
+    warnings,
+  }));
+  // sheet tanpa item tetap tampil agar peringatannya terlihat
+  return out.length ? out : [{ key: `${sheet}|EPI`, sheet, brand: 'EPI', nama, ...meta, items: [], warnings }];
 }
 
 export function parseSampleGrid(grid: Grid): { samples: SampleRow[]; warnings: string[] } {
@@ -323,7 +353,7 @@ export function parseSampleGrid(grid: Grid): { samples: SampleRow[]; warnings: s
 
 // ---------------------------------------------------------- duplicates
 
-/** Kunci duplikat item: project + brand + no_batch. */
+/** Kunci duplikat item dalam satu project: project + brand + no_batch. */
 export function itemKey(project: string, brand: string, noBatch: string | null | undefined, namaProduk?: string): string {
   const batch = norm(noBatch);
   // item tanpa no batch: pakai nama produk agar tetap bisa dibedakan
@@ -348,7 +378,7 @@ export function parseGrids(sheets: { name: string; grid: Grid }[]): ParsedWorkbo
   const result: ParsedWorkbook = { projects: [], samples: [], sampleWarnings: [], ignoredSheets: [] };
   for (const { name, grid } of sheets) {
     if (isProjectSheet(name)) {
-      result.projects.push(parseProjectGrid(name, grid));
+      result.projects.push(...parseProjectGrid(name, grid));
     } else if (isSampleSheet(name)) {
       const { samples, warnings } = parseSampleGrid(grid);
       result.samples.push(...samples);

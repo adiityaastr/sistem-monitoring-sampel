@@ -10,6 +10,7 @@ import { KodingPage } from './pages/KodingPage';
 import { SamplesPage } from './pages/SamplesPage';
 import { ImportPage } from './pages/ImportPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SearchPage } from './pages/SearchPage';
 
 export function App() {
   if (!isConfigured) {
@@ -30,6 +31,7 @@ export function App() {
               <Route element={<Layout />}>
                 <Route index element={<ProjectsPage />} />
                 <Route path="project/:id" element={<ProjectDetailPage />} />
+                <Route path="cari" element={<SearchPage />} />
                 <Route path="koding" element={<KodingPage />} />
                 <Route path="sampel" element={<SamplesPage />} />
                 <Route path="impor" element={<ImportPage />} />

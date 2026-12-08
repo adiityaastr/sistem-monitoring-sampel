@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { deleteProject, fetchProject, insertItems, updateProject } from '../lib/data';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { deleteProject, fetchBatchIndex, fetchProject, fetchProjects, insertItems, updateProject } from '../lib/data';
+import { describeMatch, findBatchMatches, projectLabel, type BatchMatch } from '../lib/project';
 import { exportProjectXlsx } from '../lib/excelExport';
 import { langkahBerikutnya, norm, STEP_ORDER } from '../lib/rules';
 import { STEP_BAR } from '../lib/badge';
 import { kelompokOptions } from '../lib/koding';
 import type { SortState } from '../lib/sorting';
 import { useItems } from '../lib/useItems';
-import { BRANDS, type Brand, type Project } from '../lib/types';
+import type { Brand, Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { BulkBar, ItemTable } from '../components/ItemTable';
 import { RekapPanel } from '../components/RekapPanel';
@@ -24,14 +25,15 @@ export function ProjectDetailPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
   const { items, setItems, loading, error, reload, patch, bulk, remove } = useItems(id);
-  const [search, setSearch] = useState('');
+  // ?cari=… dari halaman Cari langsung mengisi kotak pencarian
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('cari') ?? '');
   // di HP rekap disembunyikan dulu agar tabel item langsung terlihat
   const [showRekap, setShowRekap] = useState(() => typeof window === 'undefined' || window.matchMedia('(min-width: 640px)').matches);
-  const [addBrand, setAddBrand] = useState<Brand | null>(null);
+  const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [brandTab, setBrandTab] = useState<Brand | 'ALL'>('ALL');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // urutan kolom berlaku untuk tabel EPI & AZH sekaligus; null = urutan bawaan
+  // urutan kolom; null = urutan bawaan
   const [sort, setSort] = useState<SortState | null>(null);
 
   useEffect(() => {
@@ -39,14 +41,9 @@ export function ProjectDetailPage() {
     fetchProject(id).then(setProject, (e) => setProjectError(errMsg(e)));
   }, [id]);
 
-  // pilihan kelompok koding dihitung dari semua item project (EPI + AZH)
-  // satu kelompok hanya untuk satu brand, jadi pilihannya dihitung per brand
-  const kelompokByBrand = useMemo(() => Object.fromEntries(BRANDS.map((b) => [b, kelompokOptions(items, b)])) as Record<Brand, ReturnType<typeof kelompokOptions>>, [items]);
-  // bar ubah massal: pilihan kelompok hanya bila semua item terpilih dari brand yang sama
-  const bulkKelompok = useMemo(() => {
-    const brands = new Set(items.filter((i) => selected.has(i.id)).map((i) => i.brand));
-    return brands.size === 1 ? kelompokByBrand[[...brands][0]] : { labels: [], next: '' };
-  }, [items, selected, kelompokByBrand]);
+  // satu project = satu brand, jadi pilihan kelompok koding cukup dari item project ini
+  const kelompok = useMemo(() => kelompokOptions(items), [items]);
+  const selectedItems = useMemo(() => items.filter((i) => selected.has(i.id)), [items, selected]);
 
   const stepCounts = useMemo(() => {
     const c = new Map<string, number>();
@@ -76,7 +73,12 @@ export function ProjectDetailPage() {
         Semua project
       </Link>
       <PageHeader
-        title={project.nama}
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-slate-900 px-2 py-0.5 text-base font-bold text-white sm:text-lg">{project.brand}</span>
+            {project.nama}
+          </span>
+        }
         subtitle={
           <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {project.link_folder_desain ? (
@@ -108,9 +110,9 @@ export function ProjectDetailPage() {
               <IconDownload />
               Ekspor Excel
             </Button>
-            <Button variant="primary" onClick={() => setAddBrand('EPI')}>
+            <Button variant="primary" onClick={() => setAdding(true)}>
               <IconPlus />
-              Tambah item
+              Tambah item {project.brand}
             </Button>
           </>
         }
@@ -157,25 +159,9 @@ export function ProjectDetailPage() {
             aria-label="Cari nama produk atau no batch"
           />
         </div>
-        <div className="flex shrink-0 rounded-lg bg-white p-1 text-sm font-semibold ring-1 ring-slate-200" role="group" aria-label="Tampilkan brand">
-          {(['ALL', ...BRANDS] as const).map((b) => (
-            <button
-              key={b}
-              aria-pressed={brandTab === b}
-              className={`h-8 rounded-md px-2 transition-colors sm:px-3 ${brandTab === b ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
-              onClick={() => setBrandTab(b)}
-            >
-              {b === 'ALL' ? (
-                <>
-                  <span className="sm:hidden">Semua</span>
-                  <span className="hidden sm:inline">EPI + AZH</span>
-                </>
-              ) : (
-                b
-              )}
-            </button>
-          ))}
-        </div>
+        <span className="shrink-0 text-sm text-slate-600">
+          <b className="font-semibold text-slate-900">{items.length}</b> item {project.brand}
+        </span>
       </div>
 
       {loading ? (
@@ -183,35 +169,17 @@ export function ProjectDetailPage() {
       ) : error ? (
         <ErrorBox message={error} onRetry={reload} />
       ) : (
-        <div className="space-y-8">
-          {BRANDS.filter((b) => brandTab === 'ALL' || brandTab === b).map((brand) => {
-            const brandItems = items.filter((i) => i.brand === brand);
-            return (
-              <section key={brand}>
-                <div className="mb-2 flex items-center gap-3">
-                  <h2 className="text-lg font-bold text-slate-900">
-                    {brand} <span className="text-sm font-medium text-slate-500">· {brandItems.length} item</span>
-                  </h2>
-                  <Button size="sm" variant="ghost" onClick={() => setAddBrand(brand)}>
-                    <IconPlus className="h-3.5 w-3.5" />
-                    Tambah item {brand}
-                  </Button>
-                </div>
-                <ItemTable items={brandItems} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompokByBrand[brand]} sort={sort} onSortChange={setSort} />
-              </section>
-            );
-          })}
-        </div>
+        <ItemTable items={items} search={search} onPatch={patch} selected={selected} setSelected={setSelected} kelompok={kelompok} sort={sort} onSortChange={setSort} />
       )}
 
       {selected.size > 0 && (
         <BulkBar
-          kelompok={bulkKelompok}
-          count={selected.size}
+          kelompok={kelompok}
+          items={selectedItems}
           onClear={() => setSelected(new Set())}
           onApply={(p) => bulk([...selected], p)}
           onDelete={async () => {
-            if (!confirm(`Hapus ${selected.size} item terpilih? Tindakan ini tidak bisa dibatalkan.`)) return;
+            // konfirmasi sudah lewat pratinjau di BulkBar
             await remove([...selected]);
             setSelected(new Set());
           }}
@@ -220,8 +188,9 @@ export function ProjectDetailPage() {
       {selected.size > 0 && <div className="h-20" />}
 
       <AddItemModal
-        brand={addBrand}
-        onClose={() => setAddBrand(null)}
+        open={adding}
+        project={project}
+        onClose={() => setAdding(false)}
         onSave={async (row) => {
           const [created] = await insertItems([{ ...row, project_id: project.id }]);
           setItems((prev) => (prev.some((i) => i.id === created.id) ? prev : [...prev, created]));
@@ -235,24 +204,46 @@ export function ProjectDetailPage() {
 
 type NewItem = Parameters<typeof insertItems>[0][number];
 
-function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose: () => void; onSave: (row: Omit<NewItem, 'project_id'>) => Promise<void> }) {
+function AddItemModal({ open, project, onClose, onSave }: { open: boolean; project: Project; onClose: () => void; onSave: (row: Omit<NewItem, 'project_id'>) => Promise<void> }) {
   const { options, picOptions } = useOptions();
   const toast = useToast();
-  const [form, setForm] = useState({ brand: 'EPI' as Brand, nama_produk: '', gramasi: '', no_batch: '', sediaan: '', kebutuhan: '', pic: '' });
+  const brand: Brand = project.brand;
+  const [form, setForm] = useState({ nama_produk: '', gramasi: '', no_batch: '', tanggal_cpb: '', sediaan: '', kebutuhan: '', pic: '' });
   const [busy, setBusy] = useState(false);
+  // batch yang sama ditemukan di project lain: tampilkan dulu, simpan hanya bila dikonfirmasi
+  const [dupes, setDupes] = useState<BatchMatch[] | null>(null);
 
   useEffect(() => {
-    if (brand) setForm((f) => ({ ...f, brand, no_batch: '' }));
-  }, [brand]);
+    if (open) {
+      setForm((f) => ({ ...f, no_batch: '' }));
+      setDupes(null);
+    }
+  }, [open]);
 
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+    if (k === 'no_batch') setDupes(null);
+  };
 
-  const save = async (keepOpen: boolean) => {
+  const save = async (keepOpen: boolean, allowOtherProject = false) => {
     if (!form.nama_produk.trim()) return;
     setBusy(true);
     try {
+      // cek duplikat brand + no batch di SELURUH project (rencana §6)
+      if (!allowOtherProject && norm(form.no_batch)) {
+        const [index, projects] = await Promise.all([fetchBatchIndex(), fetchProjects()]);
+        const matches = findBatchMatches(brand, form.no_batch, index, projects);
+        if (matches.some((m) => m.item.project_id === project.id)) {
+          toast(`No batch ini sudah ada di project ini: ${matches.find((m) => m.item.project_id === project.id)!.item.nama_produk}`, 'error');
+          return;
+        }
+        if (matches.length) {
+          setDupes(matches);
+          return;
+        }
+      }
       await onSave({
-        brand: form.brand,
+        brand,
         nama_produk: form.nama_produk.trim().toUpperCase(),
         gramasi: form.gramasi.trim() || null,
         no_batch: norm(form.no_batch) || null,
@@ -275,8 +266,11 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
         catatan: null,
         catatan_sampel: null,
         pic: form.pic || null,
+        tanggal_cpb: form.tanggal_cpb || null,
+        sampel_pertinggal: 'BELUM DICEK',
       });
-      if (keepOpen) setForm((f) => ({ ...f, no_batch: '' }));
+      setDupes(null);
+      if (keepOpen) setForm((f) => ({ ...f, no_batch: '', tanggal_cpb: '' }));
       else onClose();
     } catch (e) {
       const m = errMsg(e);
@@ -288,8 +282,8 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
 
   return (
     <Modal
-      open={brand !== null}
-      title="Tambah item"
+      open={open}
+      title={`Tambah item — ${projectLabel(project)}`}
       onClose={onClose}
       footer={
         <>
@@ -303,13 +297,28 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
         </>
       }
     >
+      {dupes && (
+        <div role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-semibold">Batch {norm(form.no_batch)} sudah ada untuk brand {brand}:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {dupes.map((m) => (
+              <li key={m.item.id}>{describeMatch(m)}</li>
+            ))}
+          </ul>
+          <p className="mt-2">Biasanya ini data ganda. Tambahkan hanya bila memang batch yang sama dipakai lagi di project ini.</p>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" onClick={() => setDupes(null)}>
+              Periksa lagi
+            </Button>
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => save(false, true)}>
+              Tetap tambahkan
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-4">
         <Field label="Brand">
-          <select className={inputCls} value={form.brand} onChange={set('brand')}>
-            {BRANDS.map((b) => (
-              <option key={b}>{b}</option>
-            ))}
-          </select>
+          <input className={`${inputCls} bg-slate-50`} value={brand} readOnly aria-readonly title="Mengikuti brand project" />
         </Field>
         <Field label="Gramasi">
           <input className={inputCls} value={form.gramasi} onChange={set('gramasi')} placeholder="150 ML" />
@@ -321,6 +330,9 @@ function AddItemModal({ brand, onClose, onSave }: { brand: Brand | null; onClose
         </div>
         <Field label="No batch" hint="6 digit terakhir = tanggal (DDMMYY)">
           <input className={inputCls} value={form.no_batch} onChange={set('no_batch')} placeholder="SKD 130426" />
+        </Field>
+        <Field label="Tanggal CPB">
+          <input type="date" className={inputCls} value={form.tanggal_cpb} onChange={set('tanggal_cpb')} />
         </Field>
         <Field label="Sediaan">
           <select className={inputCls} value={form.sediaan} onChange={set('sediaan')}>
@@ -377,7 +389,7 @@ function EditProjectModal({ open, project, onClose, onSave }: { open: boolean; p
               variant="danger"
               className="mr-auto"
               onClick={async () => {
-                if (!confirm(`Hapus ${project.nama} beserta SEMUA itemnya? Tindakan ini tidak bisa dibatalkan.`)) return;
+                if (!confirm(`Hapus ${projectLabel(project)} beserta SEMUA itemnya? Tindakan ini tidak bisa dibatalkan.`)) return;
                 try {
                   await deleteProject(project.id);
                   toast('Project dihapus');
@@ -404,6 +416,9 @@ function EditProjectModal({ open, project, onClose, onSave }: { open: boolean; p
       }
     >
       <div className="space-y-4">
+        <Field label="Brand" hint="Brand project tidak bisa diganti setelah project berisi item.">
+          <input className={`${inputCls} bg-slate-50`} value={project.brand} readOnly aria-readonly />
+        </Field>
         <Field label="Nama project">
           <input className={inputCls} value={nama} onChange={(e) => setNama(e.target.value)} />
         </Field>

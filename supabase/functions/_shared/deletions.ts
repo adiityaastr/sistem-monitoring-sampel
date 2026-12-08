@@ -2,13 +2,14 @@
 // Operasi HAPUS untuk MCP & REST API.
 // - Hanya untuk API key dengan izin hapus (mcp_tokens.can_delete).
 // - Hapus project (beserta semua itemnya) hanya bila pemilik kunci admin.
-// - Tanpa `konfirmasi: true` hanya mengembalikan PRATINJAU (tidak menghapus).
+// - Tanpa `konfirmasi: true` hanya mengembalikan PRATINJAU (tidak menghapus),
+//   berapa pun jumlahnya; pratinjau menyebut lokasi setiap baris.
 // - Sebelum dihapus, isi lengkap setiap baris disalin ke deleted_records
 //   (siapa, kapan, lewat apa) agar bisa dipulihkan bila keliru.
 // =====================================================================
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
-import { check, InputError, ITEM_COLS, type Json, type KeyOwner, resolveProject, type Row } from "./monitoring.ts";
+import { check, InputError, ITEM_COLS, type Json, type KeyOwner, projectLabel, resolveProject, type Row } from "./monitoring.ts";
 
 export const MAX_DELETE = 200;
 export type Via = "MCP" | "API";
@@ -31,12 +32,14 @@ async function archive(db: SupabaseClient, rows: Json[]) {
   if (rows.length) check(await db.from("deleted_records").insert(rows));
 }
 
-const briefItem = (r: Row, projectNama?: string) => ({
+const briefItem = (r: Row, projectLabelText?: string) => ({
   id: r.id,
-  project: projectNama ?? null,
+  project: projectLabelText ?? null,
   brand: r.brand,
   nama_produk: r.nama_produk,
+  gramasi: r.gramasi,
   no_batch: r.no_batch,
+  tanggal_cpb: r.tanggal_cpb ?? null,
   kelompok_koding: r.kelompok_koding,
 });
 
@@ -47,9 +50,10 @@ export async function deleteItems(db: SupabaseClient, who: KeyOwner, args: Json,
   const ids = idList(args.item_ids, "item_ids");
   const rows = check(await db.from("items").select(ITEM_COLS).in("id", ids)) as Row[];
   const found = new Set(rows.map((r) => r.id));
-  const projects = check(await db.from("projects").select("id, nama")) as Row[];
+  const projects = check(await db.from("projects").select("id, brand, nama")) as Row[];
   const names = new Map(projects.map((p) => [p.id, p.nama]));
-  const preview = rows.map((r) => briefItem(r, names.get(r.project_id)));
+  const labels = new Map(projects.map((p) => [p.id, projectLabel(p)]));
+  const preview = rows.map((r) => briefItem(r, labels.get(r.project_id)));
   const tidakDitemukan = ids.filter((id) => !found.has(id));
 
   if (args.konfirmasi !== true) {
@@ -100,14 +104,15 @@ export async function deleteSamples(db: SupabaseClient, who: KeyOwner, args: Jso
 export async function deleteProject(db: SupabaseClient, who: KeyOwner, args: Json, via: Via): Promise<Json> {
   requireDelete(who);
   if (!who.isAdmin) throw new InputError("Hapus project hanya boleh dilakukan admin.", 403);
-  const p = await resolveProject(db, args.project);
+  const p = await resolveProject(db, args.project, args.brand);
+  const label = projectLabel(p);
   const items = check(await db.from("items").select(ITEM_COLS).eq("project_id", p.id)) as Row[];
 
   if (args.konfirmasi !== true) {
     return {
       dihapus: false,
-      pesan: `PRATINJAU: project '${p.nama}' beserta ${items.length} item akan dihapus permanen. Bila disetujui, panggil lagi dengan konfirmasi=true.`,
-      project: { id: p.id, nama: p.nama },
+      pesan: `PRATINJAU: project '${label}' beserta ${items.length} item akan dihapus permanen. Bila disetujui, panggil lagi dengan konfirmasi=true.`,
+      project: { id: p.id, brand: p.brand, nama: p.nama, label },
       jumlah_item: items.length,
     };
   }
@@ -118,5 +123,5 @@ export async function deleteProject(db: SupabaseClient, who: KeyOwner, args: Jso
   ]);
   // item ikut terhapus lewat ON DELETE CASCADE
   check(await db.from("projects").delete().eq("id", p.id));
-  return { dihapus: true, project: p.nama, jumlah_item: items.length, arsip: "Salinan project & item disimpan di tabel deleted_records." };
+  return { dihapus: true, project: label, jumlah_item: items.length, arsip: "Salinan project & item disimpan di tabel deleted_records." };
 }

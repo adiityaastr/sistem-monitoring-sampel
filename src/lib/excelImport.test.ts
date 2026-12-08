@@ -29,15 +29,21 @@ describe('impor Excel', () => {
       { name: 'Catatan', grid: [] },
     ]);
     expect(res.ignoredSheets).toEqual(['Catatan']);
-    const p = res.projects[0];
-    expect(p.nama).toBe('SISIPAN 13');
+    // satu project = satu brand: sheet dipecah jadi EPI — SISIPAN 13 dan AZH — SISIPAN 13
+    expect(res.projects.map((x) => [x.brand, x.nama])).toEqual([
+      ['EPI', 'SISIPAN 13'],
+      ['AZH', 'SISIPAN 13'],
+    ]);
+    const [p, azh] = res.projects;
     expect(p.link_folder_desain).toBe('https://drive/folder');
+    expect(azh.link_folder_desain).toBe('https://drive/folder');
     expect(p.full_cetak).toBe('BELUM');
     expect(p.items.map((i) => [i.brand, i.nama_produk, i.no_batch])).toEqual([
       ['EPI', 'MADU ANAK', 'MHA 130426'],
       ['EPI', 'KAPSUL A', 'KA 010526'],
-      ['AZH', 'SALEP', 'SKD 130426'],
     ]);
+    expect(azh.items.map((i) => [i.brand, i.nama_produk, i.no_batch])).toEqual([['AZH', 'SALEP', 'SKD 130426']]);
+    expect(p.items[0].sampel_pertinggal).toBe('BELUM DICEK');
     expect(p.items[0].sediaan).toBe('COL');
     expect(p.items[0].tanggal_diserahkan).toBe('2026-04-13');
     expect(p.items[1].kebutuhan).toBeNull();
@@ -52,6 +58,22 @@ describe('impor Excel', () => {
     ]);
     const [p] = parseGrids([{ name: 'PROJECT_SISIPAN_1', grid }]).projects;
     expect(p.items.map((i) => i.pic)).toEqual(['Adit', null]);
+  });
+
+  it('membaca Tanggal CPB dan sampel pertinggal; nilai tak dikenal jadi BELUM DICEK', () => {
+    const grid = g([
+      ['AZH'],
+      ['NAMA PRODUK', 'NO BATCH', 'TGL CPB', 'SAMPEL PERTINGGAL'],
+      ['GIFIX', 'GFX 281026', '28/10/2026', 'ada'],
+      ['DUMA', 'DMA 290926', '', 'hilang'],
+    ]);
+    const [p] = parseGrids([{ name: 'PROJECT_SISIPAN_14', grid }]).projects;
+    expect(p.brand).toBe('AZH');
+    expect(p.items.map((i) => [i.tanggal_cpb, i.sampel_pertinggal])).toEqual([
+      ['2026-10-28', 'ADA'],
+      [null, 'BELUM DICEK'],
+    ]);
+    expect(p.warnings.some((w) => w.includes('HILANG'))).toBe(true);
   });
 
   it('membaca sheet sampel yang belum ada dengan kolom BRAND', () => {

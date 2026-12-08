@@ -8,6 +8,9 @@
 // Dokumen   : GET /api (ringkasan) dan GET /api/openapi.json (OpenAPI 3.1, tanpa kunci)
 // Hapus     : DELETE /items/{id}, /items?ids=a,b, /samples/{id}, /samples?ids=a,b,
 //             /projects/{project} (admin). Butuh kunci berizin hapus; data diarsipkan.
+// Project   : satu project = satu brand, label "AZH — SISIPAN 14". {project} boleh label,
+//             id, atau nama/nomor bila hanya ada di satu brand; ?brand=EPI|AZH membedakan.
+// Cari      : GET /search?q=... mencari di semua project, item, dan arsip data terhapus.
 // Logika data dipakai bersama server MCP (../_shared/monitoring.ts).
 // =====================================================================
 
@@ -15,17 +18,19 @@ import {
   authenticateKey,
   getKodingGroups,
   getProject,
+  globalSearch,
   InputError,
   type ItemFilters,
   listMissingSamples,
   listProjects,
+  SAMPEL_PERTINGGAL,
   searchItems,
   serviceClient,
   STEP_ORDER,
 } from "../_shared/monitoring.ts";
 import { deleteItems, deleteProject, deleteSamples, MAX_DELETE } from "../_shared/deletions.ts";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const MAX_LIMIT = 1000;
 
 const cors = {
@@ -63,6 +68,7 @@ function itemFilters(sp: URLSearchParams, project?: string): ItemFilters {
     kebutuhan: sp.get("kebutuhan") ?? undefined,
     kelompok_koding: sp.get("kelompok_koding") ?? undefined,
     pic: sp.get("pic") ?? undefined,
+    sampel_pertinggal: sp.get("sampel_pertinggal") ?? undefined,
     selesai: bool(sp.get("selesai")),
     tanpa_link_file: bool(sp.get("tanpa_link_file")),
     limit: num(sp.get("limit"), "limit"),
@@ -73,13 +79,20 @@ function itemFilters(sp: URLSearchParams, project?: string): ItemFilters {
 // ------------------------------------------------------------------ dokumentasi
 
 const ENDPOINTS = [
-  { path: "/projects", desc: "Semua project + jumlah item, persen selesai, jumlah per langkah. ?sembunyikan_selesai=true" },
-  { path: "/projects/{project}", desc: "Ringkasan project: rekap monitoring per kebutuhan, kelompok koding." },
-  { path: "/projects/{project}/items", desc: "Item satu project (filter sama dengan /items)." },
-  { path: "/projects/{project}/koding-groups", desc: "Kelompok koding + item. ?sertakan_sudah_diserahkan=false" },
+  { path: "/projects", desc: "Semua project + brand, label ('AZH — SISIPAN 14'), jumlah item, persen selesai, jumlah per langkah. ?sembunyikan_selesai=true, ?brand=EPI|AZH" },
+  {
+    path: "/projects/{project}",
+    desc: "Ringkasan project: rekap monitoring per kebutuhan, kelompok koding. {project} = label ('AZH — SISIPAN 14' / 'AZH SISIPAN 14'), id, atau nama/nomor bila hanya ada di satu brand; ?brand=EPI|AZH untuk membedakan.",
+  },
+  { path: "/projects/{project}/items", desc: "Item satu project (filter sama dengan /items; ?brand juga membedakan project)." },
+  { path: "/projects/{project}/koding-groups", desc: "Kelompok koding + item. ?sertakan_sudah_diserahkan=false, ?brand=EPI|AZH" },
   {
     path: "/items",
-    desc: "Cari item. Filter: project, q, brand, langkah_berikutnya, kebutuhan, kelompok_koding ('-' = tanpa), pic ('-' = tanpa), selesai, tanpa_link_file, limit (maks 1000), offset.",
+    desc: "Cari item. Filter: project, q, brand, langkah_berikutnya, kebutuhan, kelompok_koding ('-' = tanpa), pic ('-' = tanpa), sampel_pertinggal (BELUM DICEK/ADA/TIDAK ADA/TIDAK BERLAKU), selesai, tanpa_link_file, limit (maks 1000), offset.",
+  },
+  {
+    path: "/search?q=...",
+    desc: "Pencarian global di semua project (aktif & selesai), item, dan arsip data terhapus: nama produk, no batch, gramasi, PIC, kelompok koding, catatan, sediaan, kebutuhan, status sampel, sampel pertinggal, Tanggal CPB (YYYY-MM-DD atau DD/MM/YYYY), brand, label/nomor project. Filter: brand, project, sampel_pertinggal, selesai, sertakan_terhapus (bawaan true), limit (bawaan 50, maks 1000).",
   },
   { path: "/samples", desc: "Sampel belum ada. Filter: brand, q, selesai." },
   { path: "DELETE /items/{id} atau /items?ids=a,b", desc: `Hapus item (maks ${MAX_DELETE}). Butuh kunci berizin hapus; salinan disimpan di arsip.` },
@@ -92,17 +105,20 @@ function openApi(base: string) {
     name: "project",
     in: "path",
     required: true,
-    description: "Nama ('SISIPAN 13'), nomor ('13'), atau id project.",
+    description: "Label project ('AZH — SISIPAN 14' / 'AZH SISIPAN 14'), id, atau nama/nomor ('SISIPAN 14' / '14') bila hanya ada di satu brand.",
     schema: { type: "string" },
   };
   const q = (name: string, description: string, schema: Record<string, unknown> = { type: "string" }) => ({ name, in: "query", required: false, description, schema });
+  const brandParam = q("brand", "Brand (EPI/AZH); juga membedakan project bernama sama.", { type: "string", enum: ["EPI", "AZH"] });
+  const pertinggalParam = q("sampel_pertinggal", "Status sampel pertinggal.", { type: "string", enum: [...SAMPEL_PERTINGGAL] });
   const itemParams = [
     q("q", "Potongan nama produk atau no batch."),
-    q("brand", "Brand.", { type: "string", enum: ["EPI", "AZH"] }),
+    brandParam,
     q("langkah_berikutnya", "Langkah berikutnya.", { type: "string", enum: STEP_ORDER }),
     q("kebutuhan", "BUAT BARU, GANTI CODING, GANTI KEMASAN, PERBAIKI DESAIN, TIDAK PERLU, BELUM DITENTUKAN."),
     q("kelompok_koding", "Mis. 'KODING 2'; '-' untuk item tanpa kelompok."),
     q("pic", "Potongan nama PIC (penanggung jawab); '-' untuk item tanpa PIC."),
+    pertinggalParam,
     q("selesai", "true = kolom Selesai SUDAH; false = belum.", { type: "boolean" }),
     q("tanpa_link_file", "true = hanya item tanpa link file kemasan.", { type: "boolean" }),
     q("limit", `Maks. item per halaman (1–${MAX_LIMIT}, bawaan 100).`, { type: "integer", minimum: 1, maximum: MAX_LIMIT }),
@@ -134,13 +150,13 @@ function openApi(base: string) {
         get: {
           operationId: "listProjects",
           summary: "Daftar project",
-          parameters: [q("sembunyikan_selesai", "true = sembunyikan project yang sudah selesai.", { type: "boolean" })],
+          parameters: [q("sembunyikan_selesai", "true = sembunyikan project yang sudah selesai.", { type: "boolean" }), q("brand", "Hanya project brand ini.", { type: "string", enum: ["EPI", "AZH"] })],
           responses: res,
         },
       },
       "/projects/{project}": {
-        get: { operationId: "getProject", summary: "Ringkasan project", parameters: [projectParam], responses: res },
-        delete: { operationId: "deleteProject", summary: "Hapus project beserta semua item (khusus admin, izin hapus)", parameters: [projectParam], responses: delRes },
+        get: { operationId: "getProject", summary: "Ringkasan project", parameters: [projectParam, brandParam], responses: res },
+        delete: { operationId: "deleteProject", summary: "Hapus project beserta semua item (khusus admin, izin hapus)", parameters: [projectParam, brandParam], responses: delRes },
       },
       "/projects/{project}/items": {
         get: { operationId: "listProjectItems", summary: "Item dalam satu project", parameters: [projectParam, ...itemParams], responses: res },
@@ -149,13 +165,31 @@ function openApi(base: string) {
         get: {
           operationId: "getKodingGroups",
           summary: "Kelompok koding satu project",
-          parameters: [projectParam, q("sertakan_sudah_diserahkan", "false = hanya kelompok yang belum diserahkan.", { type: "boolean" })],
+          parameters: [projectParam, brandParam, q("sertakan_sudah_diserahkan", "false = hanya kelompok yang belum diserahkan.", { type: "boolean" })],
           responses: res,
         },
       },
       "/items": {
-        get: { operationId: "searchItems", summary: "Cari item lintas project", parameters: [q("project", "Nama/nomor/id project (opsional)."), ...itemParams], responses: res },
+        get: { operationId: "searchItems", summary: "Cari item lintas project", parameters: [q("project", "Label/id/nama/nomor project (opsional)."), ...itemParams], responses: res },
         delete: { operationId: "deleteItems", summary: "Hapus beberapa item (izin hapus)", parameters: [idsParam], responses: delRes },
+      },
+      "/search": {
+        get: {
+          operationId: "globalSearch",
+          summary: "Pencarian global (project, item, arsip terhapus)",
+          description:
+            "Cari kata kunci di semua project EPI & AZH (aktif dan selesai), item, dan arsip data terhapus. Frasa utuh dicari di mana saja; bila tidak ketemu, setiap kata harus jadi awal kata di salah satu kolom. Hasil: tipe (item/project/terhapus), brand, project, nama_produk, no_batch, gramasi, pic, tanggal_cpb, sampel_pertinggal, langkah_berikutnya, id, cocok_di; plus jumlah per tipe.",
+          parameters: [
+            { ...q("q", "Kata kunci (min. 2 karakter). Alias: query.", { type: "string", minLength: 2 }), required: true },
+            brandParam,
+            q("project", "Batasi ke satu project (label/id/nama/nomor)."),
+            pertinggalParam,
+            q("selesai", "true = hanya yang selesai (item: Selesai; project: Project Selesai); false = belum.", { type: "boolean" }),
+            q("sertakan_terhapus", "Bawaan true. false = jangan cari di arsip data terhapus.", { type: "boolean" }),
+            q("limit", `Maks. hasil (1–${MAX_LIMIT}, bawaan 50).`, { type: "integer", minimum: 1, maximum: MAX_LIMIT }),
+          ],
+          responses: res,
+        },
       },
       "/items/{id}": { delete: { operationId: "deleteItem", summary: "Hapus satu item (izin hapus)", parameters: [idParam], responses: delRes } },
       "/samples": {
@@ -212,15 +246,33 @@ Deno.serve(async (req) => {
       const ids = project ? [project] : (sp.get("ids") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       if (head === "items" && !sub) return ok(await deleteItems(db, who, { item_ids: ids, konfirmasi: true }, "API"));
       if (head === "samples" && !sub) return ok(await deleteSamples(db, who, { sample_ids: ids, konfirmasi: true }, "API"));
-      if (head === "projects" && project && !sub) return ok(await deleteProject(db, who, { project, konfirmasi: true }, "API"));
+      if (head === "projects" && project && !sub) return ok(await deleteProject(db, who, { project, brand: sp.get("brand") ?? undefined, konfirmasi: true }, "API"));
       return fail(404, "Endpoint hapus tidak ditemukan. Lihat GET /api untuk daftar endpoint.");
     }
 
-    if (head === "projects" && !project) return ok(await listProjects(db, { sembunyikan_selesai: bool(sp.get("sembunyikan_selesai")) }));
-    if (head === "projects" && project && !sub) return ok(await getProject(db, project));
+    const brand = sp.get("brand") ?? undefined;
+    if (head === "projects" && !project) return ok(await listProjects(db, { sembunyikan_selesai: bool(sp.get("sembunyikan_selesai")), brand }));
+    if (head === "projects" && project && !sub) return ok(await getProject(db, project, brand));
     if (head === "projects" && sub === "items") return ok(await searchItems(db, itemFilters(sp, project), MAX_LIMIT));
-    if (head === "projects" && sub === "koding-groups") return ok(await getKodingGroups(db, project, bool(sp.get("sertakan_sudah_diserahkan")) !== false));
+    if (head === "projects" && sub === "koding-groups") return ok(await getKodingGroups(db, project, bool(sp.get("sertakan_sudah_diserahkan")) !== false, brand));
     if (head === "items" && !project) return ok(await searchItems(db, itemFilters(sp), MAX_LIMIT));
+    if (head === "search" && !project) {
+      return ok(
+        await globalSearch(
+          db,
+          {
+            query: sp.get("q") ?? sp.get("query") ?? undefined,
+            brand,
+            project: sp.get("project") ?? undefined,
+            sampel_pertinggal: sp.get("sampel_pertinggal") ?? undefined,
+            selesai: bool(sp.get("selesai")),
+            sertakan_terhapus: bool(sp.get("sertakan_terhapus")),
+            limit: num(sp.get("limit"), "limit"),
+          },
+          MAX_LIMIT,
+        ),
+      );
+    }
     if (head === "samples" && !project) {
       return ok(await listMissingSamples(db, { brand: sp.get("brand")?.toUpperCase() ?? undefined, query: sp.get("query") ?? sp.get("q") ?? undefined, selesai: bool(sp.get("selesai")) }));
     }

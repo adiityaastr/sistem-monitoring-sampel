@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { createProject, fetchItems, fetchProjects } from '../lib/data';
 import { langkahBerikutnya, norm, STEP_ORDER, type Step } from '../lib/rules';
 import { STEP_BAR } from '../lib/badge';
-import type { Item, Project } from '../lib/types';
+import { BRANDS, type Brand, type Item, type Project } from '../lib/types';
+import { projectLabel } from '../lib/project';
 import { PageHeader } from '../components/Layout';
 import { Badge, Button, EmptyState, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
 import { IconPlus } from '../components/icons';
@@ -15,6 +16,7 @@ export function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [hideDone, setHideDone] = useState(false);
+  const [brandFilter, setBrandFilter] = useState<Brand | 'ALL'>('ALL');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -40,7 +42,9 @@ export function ProjectsPage() {
     return m;
   }, [items]);
 
-  const shown = projects.filter((p) => !hideDone || norm(p.project_selesai) !== 'SUDAH');
+  const shown = projects.filter((p) => (!hideDone || norm(p.project_selesai) !== 'SUDAH') && (brandFilter === 'ALL' || p.brand === brandFilter));
+  // tiap brand dikelompokkan sendiri; data operasional tidak dicampur
+  const sections = BRANDS.map((b) => ({ brand: b, list: shown.filter((p) => p.brand === b) })).filter((s) => s.list.length);
 
   return (
     <>
@@ -49,6 +53,18 @@ export function ProjectsPage() {
         subtitle="Progres tiap sisipan berdasarkan langkah berikutnya per item."
         actions={
           <>
+            <div className="flex rounded-lg bg-white p-1 text-sm font-semibold ring-1 ring-slate-200" role="group" aria-label="Tampilkan brand">
+              {(['ALL', ...BRANDS] as const).map((b) => (
+                <button
+                  key={b}
+                  aria-pressed={brandFilter === b}
+                  className={`h-8 rounded-md px-3 transition-colors ${brandFilter === b ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+                  onClick={() => setBrandFilter(b)}
+                >
+                  {b === 'ALL' ? 'Semua' : b}
+                </button>
+              ))}
+            </div>
             <label className="flex h-10 cursor-pointer items-center gap-2 px-1 text-sm text-slate-700">
               <input type="checkbox" className="h-4 w-4 cursor-pointer rounded border-slate-400" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} />
               Sembunyikan yang selesai
@@ -70,9 +86,18 @@ export function ProjectsPage() {
           Buat project baru, atau impor dari file Excel lama lewat menu <Link className="font-semibold text-sky-700" to="/impor">Impor</Link>.
         </EmptyState>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {shown.map((p) => (
-            <ProjectCard key={p.id} project={p} items={byProject.get(p.id) ?? []} />
+        <div className="space-y-8">
+          {sections.map((s) => (
+            <section key={s.brand} aria-label={`Project ${s.brand}`}>
+              <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-600">
+                Brand {s.brand} <span className="font-medium normal-case tracking-normal text-slate-500">· {s.list.length} project</span>
+              </h2>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {s.list.map((p) => (
+                  <ProjectCard key={p.id} project={p} items={byProject.get(p.id) ?? []} />
+                ))}
+              </div>
+            </section>
           ))}
         </div>
       )}
@@ -91,7 +116,6 @@ function ProjectCard({ project, items }: { project: Project; items: Item[] }) {
   const total = items.length;
   const done = counts.SELESAI;
   const pct = total ? Math.round((done / total) * 100) : 0;
-  const epi = items.filter((i) => i.brand === 'EPI').length;
 
   return (
     <Link
@@ -100,10 +124,11 @@ function ProjectCard({ project, items }: { project: Project; items: Item[] }) {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-lg font-bold text-slate-900 group-hover:text-sky-800">{project.nama}</h2>
-          <p className="mt-0.5 text-sm text-slate-600">
-            {total} item · EPI {epi} · AZH {total - epi}
-          </p>
+          <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900 group-hover:text-sky-800" title={projectLabel(project)}>
+            <span className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">{project.brand}</span>
+            <span className="truncate">{project.nama}</span>
+          </h3>
+          <p className="mt-0.5 text-sm text-slate-600">{total} item</p>
         </div>
         <div className="text-right">
           <div className="text-2xl font-bold tabular-nums text-slate-900">{pct}%</div>
@@ -142,19 +167,20 @@ function ProjectCard({ project, items }: { project: Project; items: Item[] }) {
 function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nav = useNavigate();
   const toast = useToast();
+  const [brand, setBrand] = useState<Brand | ''>('');
   const [nama, setNama] = useState('');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
-    if (!nama.trim()) return;
+    if (!nama.trim() || !brand) return;
     setBusy(true);
     try {
-      const p = await createProject({ nama: norm(nama), link_folder_desain: link.trim() || null });
-      toast('Project dibuat');
+      const p = await createProject({ brand, nama: norm(nama), link_folder_desain: link.trim() || null });
+      toast(`Project ${projectLabel(p)} dibuat`);
       nav(`/project/${p.id}`);
     } catch (e) {
-      toast(errMsg(e).includes('duplicate') ? 'Nama project sudah dipakai' : errMsg(e), 'error');
+      toast(errMsg(e).includes('duplicate') ? `Project ${brand} — ${norm(nama)} sudah ada` : errMsg(e), 'error');
     } finally {
       setBusy(false);
     }
@@ -168,15 +194,31 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
       footer={
         <>
           <Button onClick={onClose}>Batal</Button>
-          <Button variant="primary" disabled={busy || !nama.trim()} onClick={save}>
+          <Button variant="primary" disabled={busy || !nama.trim() || !brand} onClick={save}>
             Simpan
           </Button>
         </>
       }
     >
       <div className="space-y-4">
+        <Field label="Brand" hint="Satu project hanya untuk satu brand. Brand tidak bisa diganti setelah project berisi item.">
+          <div className="flex gap-2" role="radiogroup" aria-label="Brand">
+            {BRANDS.map((b) => (
+              <button
+                key={b}
+                type="button"
+                role="radio"
+                aria-checked={brand === b}
+                onClick={() => setBrand(b)}
+                className={`h-10 flex-1 rounded-lg text-sm font-bold ring-1 transition-colors ${brand === b ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50'}`}
+              >
+                {b}
+              </button>
+            ))}
+          </div>
+        </Field>
         <Field label="Nama project">
-          <input className={inputCls} placeholder="SISIPAN 14" value={nama} onChange={(e) => setNama(e.target.value)} autoFocus />
+          <input className={inputCls} placeholder="SISIPAN 14" value={nama} onChange={(e) => setNama(e.target.value)} />
         </Field>
         <Field label="Link folder desain">
           <input className={inputCls} placeholder="https://drive.google.com/…" value={link} onChange={(e) => setLink(e.target.value)} />

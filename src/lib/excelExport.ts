@@ -7,12 +7,13 @@ function safeFileName(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'export';
 }
 
-/** Ekspor satu project: sheet EPI, AZH (urutan kolom = tabel), dan REKAP. */
+/** Ekspor satu project: sheet item brand project (urutan kolom = tabel) dan REKAP. */
 export async function exportProjectXlsx(project: Project, items: Item[]): Promise<void> {
   const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
 
-  for (const brand of BRANDS) {
+  // satu project = satu brand; brand lain hanya muncul bila ada data lama yang tersisa
+  for (const brand of BRANDS.filter((b) => b === project.brand || items.some((i) => i.brand === b))) {
     const rows = sortItems(items.filter((i) => i.brand === brand));
     const aoa: (string | Date)[][] = [['No', ...ITEM_COLUMNS.map((c) => c.label)]];
     rows.forEach((it, idx) => {
@@ -42,7 +43,7 @@ export async function exportProjectXlsx(project: Project, items: Item[]): Promis
   }
 
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rekapAoa(items)), 'REKAP');
-  XLSX.writeFile(wb, `${safeFileName(project.nama)}.xlsx`);
+  XLSX.writeFile(wb, `${safeFileName(`${project.brand} ${project.nama}`)}.xlsx`);
 }
 
 function rekapAoa(items: Item[]): (string | number)[][] {

@@ -9,10 +9,11 @@ insert into public.team_members (email, nama, role)
 values ('admin@contoh.com', 'Admin', 'admin')
 on conflict (email) do nothing;
 
--- 2) Project contoh
-insert into public.projects (nama, link_folder_desain, full_cetak, project_selesai)
-values ('SISIPAN 13', 'https://drive.google.com/drive/folders/contoh-sisipan-13', 'BELUM', 'BELUM')
-on conflict (nama) do nothing;
+-- 2) Project contoh: satu project per brand (EPI — SISIPAN 13 dan AZH — SISIPAN 13)
+insert into public.projects (brand, nama, link_folder_desain, full_cetak, project_selesai)
+values ('EPI', 'SISIPAN 13', 'https://drive.google.com/drive/folders/contoh-sisipan-13', 'BELUM', 'BELUM'),
+       ('AZH', 'SISIPAN 13', 'https://drive.google.com/drive/folders/contoh-sisipan-13', 'BELUM', 'BELUM')
+on conflict (brand, nama) do nothing;
 
 -- 3) Item contoh (mencakup setiap tahap Langkah Berikutnya)
 insert into public.items (
@@ -37,7 +38,7 @@ cross join (values
 ) as v(brand, nama_produk, gramasi, no_batch, sediaan, kebutuhan, cek_kemasan, file_kemasan, kemasan,
        kelompok_koding, diserahkan_ke_koding, koding_kemasan, diserahkan_ke_produksi, tanggal_diserahkan,
        status_sampel, selesai, catatan)
-where p.nama = 'SISIPAN 13'
+where p.nama = 'SISIPAN 13' and p.brand = v.brand
 on conflict (project_id, brand, no_batch) do nothing;
 
 -- 4) Sampel yang belum ada

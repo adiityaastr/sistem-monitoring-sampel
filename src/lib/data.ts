@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import type { Item, ItemInput, MasterOption, McpToken, Project, SampleMissing, TeamMember } from './types';
+import type { DeletedRecord } from './globalSearch';
 
 function check<T>(res: { data: T | null; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
@@ -15,7 +16,7 @@ export async function fetchProject(id: string): Promise<Project> {
   return check(await supabase.from('projects').select('*').eq('id', id).single());
 }
 
-export async function createProject(p: Partial<Project> & { nama: string }): Promise<Project> {
+export async function createProject(p: Partial<Project> & Pick<Project, 'nama' | 'brand'>): Promise<Project> {
   return check(await supabase.from('projects').insert(p).select().single());
 }
 
@@ -37,6 +38,17 @@ export async function fetchItems(projectId?: string): Promise<Item[]> {
     let q = supabase.from('items').select('*').order('id').range(from, from + PAGE - 1);
     if (projectId) q = q.eq('project_id', projectId);
     const rows = check(await q) as Item[];
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return all;
+}
+
+/** Ringkas: identitas semua item (untuk cek duplikat lintas project). */
+export async function fetchBatchIndex(): Promise<Pick<Item, 'id' | 'project_id' | 'brand' | 'nama_produk' | 'no_batch'>[]> {
+  const all: Pick<Item, 'id' | 'project_id' | 'brand' | 'nama_produk' | 'no_batch'>[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(await supabase.from('items').select('id, project_id, brand, nama_produk, no_batch').order('id').range(from, from + PAGE - 1)) as typeof all;
     all.push(...rows);
     if (rows.length < PAGE) break;
   }
@@ -69,6 +81,12 @@ export async function assignKelompok(assignments: Map<string, string | null>): P
   const byLabel = new Map<string | null, string[]>();
   for (const [id, label] of assignments) byLabel.set(label, [...(byLabel.get(label) ?? []), id]);
   for (const [label, ids] of byLabel) await updateItems(ids, { kelompok_koding: label });
+}
+
+// ------------------------------------------------------ arsip terhapus
+/** Arsip data yang dihapus lewat MCP/REST API (tabel deleted_records), terbaru dulu. */
+export async function fetchDeletedRecords(limit = 2000): Promise<DeletedRecord[]> {
+  return check(await supabase.from('deleted_records').select('id, table_name, record_id, project_nama, data, deleted_by, deleted_via, deleted_at').order('deleted_at', { ascending: false }).limit(limit));
 }
 
 // ------------------------------------------------------- sample_missing

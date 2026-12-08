@@ -31,6 +31,8 @@ function item(p: Partial<Item>): Item {
     catatan: null,
     catatan_sampel: null,
     pic: null,
+    tanggal_cpb: null,
+    sampel_pertinggal: 'BELUM DICEK',
     created_at: '',
     ...p,
   } as Item;

@@ -19,13 +19,16 @@ export function SelectCell({
   disabled,
   placeholder = '—',
   label,
+  required,
 }: {
   value: string | null;
-  options: string[];
+  options: readonly string[];
   onSave: (v: string | null) => void;
   disabled?: boolean;
   placeholder?: string;
   label: string;
+  /** tidak ada pilihan kosong */
+  required?: boolean;
 }) {
   const v = value ?? '';
   const opts = v && !options.includes(v) ? [...options, v] : options;
@@ -38,7 +41,7 @@ export function SelectCell({
       value={v}
       onChange={(e) => onSave(e.target.value || null)}
     >
-      <option value="">{placeholder}</option>
+      {!(required && v) && <option value="">{placeholder}</option>}
       {opts.map((o) => (
         <option key={o} value={o}>
           {o}

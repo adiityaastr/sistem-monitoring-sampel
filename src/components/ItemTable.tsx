@@ -5,7 +5,7 @@ import type { Item } from '../lib/types';
 import { DateCell, DesainCell, KelompokSelect, LinkCell, PicSelect, SelectCell, TextCell } from './cells';
 import type { KelompokOptions } from '../lib/koding';
 import { useOptions } from './OptionsProvider';
-import { Badge, Button, inputCls } from './ui';
+import { Badge, Button, inputCls, Modal } from './ui';
 import { IconFilter, IconTrash, IconX } from './icons';
 import { applySort, dirLabel, type SortState } from '../lib/sorting';
 import { ariaSort, SortHeaderButton, SortMenu } from './SortControls';
@@ -19,6 +19,7 @@ const GROUP_ACCENT: Record<string, string> = {
   Produksi: 'border-amber-400',
   Selesai: 'border-emerald-400',
   PIC: 'border-teal-400',
+  Pertinggal: 'border-violet-400',
   Ringkasan: 'border-slate-800',
   Catatan: 'border-slate-300',
 };
@@ -193,7 +194,7 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
                       key={c.key}
                       className={`border-b border-slate-200/70 px-1.5 py-1.5 align-middle ${c.key === 'nama_produk' ? `sticky left-10 z-[5] shadow-[1px_0_0_#e2e8f0] ${rowBg}` : rowBg}`}
                     >
-                      <Cell col={c} item={it} d={d} options={c.type === 'pic' ? picOptions : c.kategori ? options[c.kategori] : []} onPatch={onPatch} kelompok={kelompok} />
+                      <Cell col={c} item={it} d={d} options={c.choices ?? (c.type === 'pic' ? picOptions : c.kategori ? options[c.kategori] : [])} onPatch={onPatch} kelompok={kelompok} />
                       {c.key === 'nama_produk' && (
                         <div className="mt-0.5 px-2 print:hidden" title="Langkah berikutnya">
                           <Badge value={d.langkah} className="!text-[11px]" />
@@ -242,7 +243,7 @@ function FilterInput({ col, value, values, onChange }: { col: ItemColumn; value:
   return <input aria-label={`Filter ${col.label}`} className={cls} placeholder="cari…" value={value} onChange={(e) => onChange(e.target.value)} />;
 }
 
-function Cell({ col, item, d, options, onPatch, kelompok }: { col: ItemColumn; item: Item; d: Derived; options: string[]; onPatch: Props['onPatch']; kelompok: KelompokOptions }) {
+function Cell({ col, item, d, options, onPatch, kelompok }: { col: ItemColumn; item: Item; d: Derived; options: readonly string[]; onPatch: Props['onPatch']; kelompok: KelompokOptions }) {
   const save = (v: string | null) => col.field && onPatch(item.id, { [col.field]: v } as Partial<Item>);
   const label = `${col.label} ${item.nama_produk} ${item.no_batch ?? ''}`;
   switch (col.type) {
@@ -254,9 +255,9 @@ function Cell({ col, item, d, options, onPatch, kelompok }: { col: ItemColumn; i
     case 'kelompok':
       return <KelompokSelect value={item.kelompok_koding} labels={kelompok.labels} next={kelompok.next} onSave={save} label={label} />;
     case 'select':
-      return <SelectCell value={item[col.field!] as string | null} options={options} onSave={save} label={label} />;
+      return <SelectCell value={item[col.field!] as string | null} options={options} onSave={save} label={label} required={col.required} />;
     case 'pic':
-      return <PicSelect value={item.pic} options={options} onSave={save} label={label} />;
+      return <PicSelect value={item.pic} options={[...options]} onSave={save} label={label} />;
     case 'link':
       return <LinkCell value={item.file_kemasan} onSave={save} label={label} />;
     case 'date':
@@ -275,13 +276,14 @@ function Cell({ col, item, d, options, onPatch, kelompok }: { col: ItemColumn; i
 }
 
 export function BulkBar({
-  count,
+  items,
   onClear,
   onApply,
   onDelete,
   kelompok,
 }: {
-  count: number;
+  /** item yang dipilih (untuk pratinjau) */
+  items: Item[];
   onClear: () => void;
   onApply: (patch: Partial<Item>) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -291,35 +293,52 @@ export function BulkBar({
   const [key, setKey] = useState(BULK_COLUMNS.find((c) => c.key === 'kemasan')!.key);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
+  // perubahan massal wajib lewat pratinjau dulu (rencana §8)
+  const [preview, setPreview] = useState<'apply' | 'delete' | null>(null);
   const col = BULK_COLUMNS.find((c) => c.key === key)!;
+  const count = items.length;
 
-  const choices =
-    col.type === 'desain'
+  const choicesFor = (c: ItemColumn): readonly string[] | null =>
+    c.choices ??
+    (c.type === 'desain'
       ? DESAIN_OPTIONS
-      : col.type === 'kelompok'
+      : c.type === 'kelompok'
         ? [...kelompok.labels, kelompok.next].filter(Boolean)
-        : col.type === 'pic'
+        : c.type === 'pic'
           ? picOptions
-          : col.kategori
-            ? options[col.kategori]
-            : null;
+          : c.kategori
+            ? options[c.kategori]
+            : null);
+  const choices = choicesFor(col);
+  const newValue = value.trim() || null;
 
   const apply = async () => {
     setBusy(true);
     try {
-      const v = value.trim() || null;
-      await onApply({ [col.field!]: v } as Partial<Item>);
+      await onApply({ [col.field!]: newValue } as Partial<Item>);
+      setPreview(null);
     } finally {
       setBusy(false);
     }
   };
 
-  // Esc = tutup bar (batal pilih)
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await onDelete();
+      setPreview(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Esc = tutup bar (batal pilih); saat pratinjau terbuka, Esc hanya menutup pratinjau
   useEffect(() => {
+    if (preview) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClear();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClear]);
+  }, [onClear, preview]);
 
   const selectCls = 'h-9 min-w-0 cursor-pointer rounded-md bg-slate-800 px-2 text-sm text-white';
 
@@ -345,7 +364,16 @@ export function BulkBar({
       <div className="order-3 flex w-full min-w-0 flex-col gap-2 sm:order-2 sm:w-auto sm:flex-1 sm:flex-row sm:items-center">
         <label className="flex min-w-0 items-center gap-2">
           <span className="w-16 shrink-0 text-slate-400 sm:w-auto">Ubah</span>
-          <select aria-label="Kolom yang diubah" className={`${selectCls} flex-1 sm:flex-none`} value={key} onChange={(e) => (setKey(e.target.value), setValue(''))}>
+          <select
+            aria-label="Kolom yang diubah"
+            className={`${selectCls} flex-1 sm:flex-none`}
+            value={key}
+            onChange={(e) => {
+              const next = BULK_COLUMNS.find((c) => c.key === e.target.value)!;
+              setKey(next.key);
+              setValue(next.required ? (choicesFor(next)?.[0] ?? '') : '');
+            }}
+          >
             {BULK_COLUMNS.map((c) => (
               <option key={c.key} value={c.key}>
                 {c.label}
@@ -357,7 +385,9 @@ export function BulkBar({
           <span className="w-16 shrink-0 text-slate-400 sm:w-auto">menjadi</span>
           {choices ? (
             <select aria-label="Nilai baru" className={`${selectCls} flex-1 sm:flex-none`} value={value} onChange={(e) => setValue(e.target.value)}>
-              <option value="">{col.type === 'desain' ? '(Otomatis)' : col.type === 'kelompok' ? '(tanpa kelompok)' : col.type === 'pic' ? '(tanpa PIC)' : '(kosong)'}</option>
+              {!col.required && (
+                <option value="">{col.type === 'desain' ? '(Otomatis)' : col.type === 'kelompok' ? '(tanpa kelompok)' : col.type === 'pic' ? '(tanpa PIC)' : '(kosong)'}</option>
+              )}
               {choices.map((o) => (
                 <option key={o} value={o}>
                   {col.type === 'kelompok' && o === kelompok.next ? `+ ${o} (kelompok baru)` : o}
@@ -379,16 +409,128 @@ export function BulkBar({
           <span className="text-xs text-amber-300">Item terpilih campuran EPI & AZH; kelompok koding hanya bisa diisi per brand.</span>
         )}
         <div className="flex items-center gap-2 sm:contents">
-          <Button size="sm" variant="primary" className="flex-1 !bg-sky-500 hover:!bg-sky-400 sm:flex-none" disabled={busy} onClick={apply}>
-            {busy ? 'Menyimpan…' : 'Terapkan'}
+          <Button size="sm" variant="primary" className="flex-1 !bg-sky-500 hover:!bg-sky-400 sm:flex-none" disabled={busy || (col.required && !newValue)} onClick={() => setPreview('apply')}>
+            Pratinjau perubahan
           </Button>
-          <Button size="sm" variant="ghost" className="!text-rose-300 hover:!bg-slate-800 sm:ml-auto" onClick={onDelete}>
+          <Button size="sm" variant="ghost" className="!text-rose-300 hover:!bg-slate-800 sm:ml-auto" onClick={() => setPreview('delete')}>
             <IconTrash className="h-3.5 w-3.5" />
             Hapus
           </Button>
         </div>
       </div>
+      <BulkPreview
+        mode={preview}
+        items={items}
+        col={col}
+        newValue={newValue}
+        busy={busy}
+        onCancel={() => setPreview(null)}
+        onConfirm={preview === 'delete' ? remove : apply}
+      />
     </div>
+  );
+}
+
+/** Nilai lama sebuah kolom untuk pratinjau ("" = kosong). */
+function oldText(col: ItemColumn, it: Item): string {
+  if (col.type === 'desain') return it.status_desain_manual ?? '';
+  return cellText(col, it);
+}
+
+function newText(col: ItemColumn, v: string | null): string {
+  if (col.type === 'date') return v ? v.split('-').reverse().join('/') : '';
+  return v ?? '';
+}
+
+/**
+ * Pratinjau wajib sebelum ubah/hapus massal: lokasi tiap item, nilai lama → baru,
+ * dan jumlah yang benar-benar berubah. Baru tersimpan setelah dikonfirmasi.
+ */
+function BulkPreview({
+  mode,
+  items,
+  col,
+  newValue,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  mode: 'apply' | 'delete' | null;
+  items: Item[];
+  col: ItemColumn;
+  newValue: string | null;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!mode) return null;
+  const isDelete = mode === 'delete';
+  const nv = newText(col, newValue);
+  const emptyLabel = col.type === 'desain' ? '(otomatis)' : '(kosong)';
+  const rows = sortItems(items).map((it) => ({ it, old: oldText(col, it) }));
+  const changed = isDelete ? rows.length : rows.filter((r) => r.old !== nv).length;
+
+  return (
+    <Modal
+      open
+      wide
+      title={isDelete ? `Hapus ${items.length} item?` : `Pratinjau: ubah ${col.label}`}
+      onClose={onCancel}
+      footer={
+        <>
+          <Button onClick={onCancel}>Batal</Button>
+          <Button variant={isDelete ? 'danger' : 'primary'} disabled={busy || changed === 0} onClick={onConfirm}>
+            {busy ? 'Menyimpan…' : isDelete ? `Ya, hapus ${items.length} item` : `Simpan ${changed} perubahan`}
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-700">
+        {isDelete ? (
+          <>
+            Item berikut akan dihapus. Data yang dihapus <b>tidak bisa dikembalikan</b> dari aplikasi.
+          </>
+        ) : (
+          <>
+            <b>{changed}</b> dari {items.length} item akan berubah menjadi <b>{nv || emptyLabel}</b>
+            {changed < items.length && <> ({items.length - changed} item sudah bernilai sama dan tidak diubah)</>}.
+          </>
+        )}
+      </p>
+      <div className="max-h-[50vh] overflow-auto rounded-lg border border-slate-200">
+        <table className="w-full text-left text-[13px]">
+          <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-700">
+            <tr>
+              <th className="px-3 py-2">Produk</th>
+              <th className="px-3 py-2">No batch</th>
+              {!isDelete && <th className="px-3 py-2">{col.label}: lama → baru</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ it, old }) => {
+              const same = !isDelete && old === nv;
+              return (
+                <tr key={it.id} className={`border-t border-slate-100 ${same ? 'text-slate-400' : ''}`}>
+                  <td className="px-3 py-1.5 font-medium">{it.nama_produk}</td>
+                  <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">{it.no_batch ?? '—'}</td>
+                  {!isDelete && (
+                    <td className="px-3 py-1.5">
+                      {same ? (
+                        <>tetap {old || emptyLabel}</>
+                      ) : (
+                        <>
+                          <span className="text-slate-500 line-through decoration-slate-400">{old || emptyLabel}</span> → <b className="text-slate-900">{nv || emptyLabel}</b>
+                        </>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Modal>
   );
 }
 

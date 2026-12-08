@@ -1,4 +1,4 @@
-import type { Item, OptionKategori } from './types';
+import { SAMPEL_PERTINGGAL, type Item, type OptionKategori } from './types';
 import { derive, type Derived } from './rules';
 
 export type ColType = 'text' | 'select' | 'link' | 'date' | 'computed' | 'desain' | 'kelompok' | 'pic';
@@ -11,6 +11,10 @@ export interface ItemColumn {
   type: ColType;
   field?: keyof Item;
   kategori?: OptionKategori;
+  /** pilihan tetap (bukan dari master_options) */
+  choices?: readonly string[];
+  /** tidak boleh dikosongkan */
+  required?: boolean;
   /** lebar minimum sel (kelas Tailwind) */
   width?: string;
 }
@@ -24,6 +28,7 @@ export const ITEM_COLUMNS: ItemColumn[] = [
   { key: 'gramasi', label: 'Gramasi', group: 'Identitas', type: 'text', field: 'gramasi', width: 'min-w-[90px]' },
   { key: 'no_batch', label: 'No Batch', group: 'Identitas', type: 'text', field: 'no_batch', width: 'min-w-[120px]' },
   { key: 'tanggal_batch', label: 'Tgl Batch', group: 'Identitas', type: 'computed', width: 'min-w-[96px]' },
+  { key: 'tanggal_cpb', label: 'Tgl CPB', group: 'Identitas', type: 'date', field: 'tanggal_cpb', width: 'min-w-[130px]' },
   { key: 'sediaan', label: 'Sediaan', group: 'Identitas', type: 'select', field: 'sediaan', kategori: 'sediaan', width: 'min-w-[130px]' },
   { key: 'pic', label: 'PIC', group: 'PIC', type: 'pic', field: 'pic', width: 'min-w-[140px]' },
   { key: 'kebutuhan', label: 'Kebutuhan', group: 'Kebutuhan', type: 'select', field: 'kebutuhan', kategori: 'kebutuhan', width: 'min-w-[150px]' },
@@ -40,6 +45,7 @@ export const ITEM_COLUMNS: ItemColumn[] = [
   { key: 'tanggal_diserahkan', label: 'Tgl Serah ke Produksi', group: 'Produksi', type: 'date', field: 'tanggal_diserahkan', width: 'min-w-[130px]' },
   { key: 'status_sampel', label: 'Status Sampel', group: 'Produksi', type: 'select', field: 'status_sampel', kategori: 'status_sampel', width: 'min-w-[140px]' },
   { key: 'tanggal_terima_produksi', label: 'Tgl Terima dari Produksi', group: 'Produksi', type: 'date', field: 'tanggal_terima_produksi', width: 'min-w-[130px]' },
+  { key: 'sampel_pertinggal', label: 'Sampel Pertinggal', group: 'Pertinggal', type: 'select', field: 'sampel_pertinggal', choices: SAMPEL_PERTINGGAL, required: true, width: 'min-w-[140px]' },
   { key: 'selesai', label: 'Selesai', group: 'Selesai', type: 'select', field: 'selesai', kategori: 'status', width: 'min-w-[100px]' },
   { key: 'status', label: 'Status', group: 'Ringkasan', type: 'computed', width: 'min-w-[170px]' },
   { key: 'langkah', label: 'Langkah Berikutnya', group: 'Ringkasan', type: 'computed', width: 'min-w-[200px]' },

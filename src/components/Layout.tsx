@@ -5,6 +5,7 @@ import { IconChevronDown, IconLogOut, IconMenu } from './icons';
 
 const NAV = [
   { to: '/', label: 'Project', end: true },
+  { to: '/cari', label: 'Cari' },
   { to: '/koding', label: 'List Koding' },
   { to: '/sampel', label: 'Sampel Belum Ada' },
   { to: '/impor', label: 'Impor' },

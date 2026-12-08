@@ -10,7 +10,8 @@ import { langkahBerikutnya, norm, STEP } from '../lib/rules';
 import { useItems } from '../lib/useItems';
 import { BRANDS, type Brand, type Item, type Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
-import { Badge, Button, EmptyState, ErrorBox, inputCls, Spinner, errMsg, useToast } from '../components/ui';
+import { Badge, Button, EmptyState, ErrorBox, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
+import { projectLabel } from '../lib/project';
 
 type Section = Brand | 'CAMPURAN';
 const SECTIONS: Section[] = ['EPI', 'AZH', 'CAMPURAN'];
@@ -68,21 +69,28 @@ export function KodingPage() {
   const shownGroups = groups.filter((g) => showSubmitted || !g.submitted);
   const kelByBrand = useMemo(() => Object.fromEntries(BRANDS.map((b) => [b, kelompokOptions(items, b)])) as Record<Brand, KelompokOptions>, [items]);
 
-  const runAutoGroup = async () => {
-    const { assignments, oversized } = autoGroupKoding(items);
-    if (assignments.size === 0) {
+  // pengelompokan otomatis: tampilkan rencana lengkap dulu, simpan setelah dikonfirmasi (rencana §8)
+  const [autoPlan, setAutoPlan] = useState<ReturnType<typeof autoGroupKoding> | null>(null);
+
+  const runAutoGroup = () => {
+    const plan = autoGroupKoding(items);
+    if (plan.assignments.size === 0) {
       toast('Tidak ada item “SERAHKAN KE KODING” yang belum berkelompok.');
       return;
     }
+    setAutoPlan(plan);
+  };
+
+  const saveAutoGroup = async () => {
+    if (!autoPlan) return;
+    const { assignments } = autoPlan;
     const newLabels = [...new Set(assignments.values())].sort(compareKelompok);
-    let msg = `${assignments.size} item akan dimasukkan ke ${newLabels.join(', ')}.`;
-    if (oversized.length) msg += `\n\nPerhatian: ${oversized.join(', ')} berisi lebih dari ${MAX_PER_KELOMPOK} item karena satu produk punya banyak batch.`;
-    if (!confirm(`${msg}\n\nLanjutkan?`)) return;
     setBusy(true);
     try {
       await assignKelompok(assignments);
       setItems((prev) => prev.map((i) => (assignments.has(i.id) ? { ...i, kelompok_koding: assignments.get(i.id)! } : i)));
       toast(`Dikelompokkan ke ${newLabels.join(', ')}`);
+      setAutoPlan(null);
     } catch (e) {
       toast(`Gagal: ${errMsg(e)}`, 'error');
       reload();
@@ -99,7 +107,7 @@ export function KodingPage() {
     }
     setPdfBusy(`${kind}:${key}`);
     try {
-      await (kind === 'pdf' ? exportKodingPdf : printKodingPdf)(project?.nama ?? 'PROJECT', list);
+      await (kind === 'pdf' ? exportKodingPdf : printKodingPdf)(project ? projectLabel(project) : 'PROJECT', list);
     } catch (e) {
       toast(`${kind === 'pdf' ? 'Gagal membuat PDF' : 'Gagal mencetak'}: ${errMsg(e)}`, 'error');
     } finally {
@@ -125,17 +133,23 @@ export function KodingPage() {
       <PageHeader
         title={
           <>
-            List Koding <span className="hidden text-slate-400 print:inline">— {project?.nama}</span>
+            List Koding <span className="hidden text-slate-400 print:inline">— {projectLabel(project)}</span>
           </>
         }
         subtitle="Kelompok item yang diserahkan ke tim koding, maksimal 10 item per kelompok."
         actions={
           <>
             <select aria-label="Pilih project" className={`${inputCls} !w-auto`} value={projectId} onChange={(e) => setParams({ project: e.target.value })}>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.nama}
-                </option>
+              {BRANDS.map((b) => (
+                <optgroup key={b} label={`Brand ${b}`}>
+                  {projects
+                    .filter((p) => p.brand === b)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {projectLabel(p)}
+                      </option>
+                    ))}
+                </optgroup>
               ))}
             </select>
             <Button disabled={pdfBusy !== null || shownGroups.length === 0} onClick={() => runPdf('print', '__all__', shownGroups)} title="Cetak semua kelompok yang tampil, tiap kelompok di halaman sendiri">
@@ -149,7 +163,7 @@ export function KodingPage() {
             <Button
               onClick={() =>
                 exportKodingXlsx(
-                  project?.nama ?? 'project',
+                  project ? projectLabel(project) : 'project',
                   shownGroups.flatMap((g) => g.items),
                 ).catch((e) => toast(errMsg(e), 'error'))
               }
@@ -300,6 +314,55 @@ export function KodingPage() {
             );
           })}
         </div>
+      )}
+      {autoPlan && (
+        <Modal
+          open
+          wide
+          title="Pratinjau kelompok otomatis"
+          onClose={() => setAutoPlan(null)}
+          footer={
+            <>
+              <Button onClick={() => setAutoPlan(null)}>Batal</Button>
+              <Button variant="primary" disabled={busy} onClick={saveAutoGroup}>
+                {busy ? 'Menyimpan…' : `Simpan ${autoPlan.assignments.size} item`}
+              </Button>
+            </>
+          }
+        >
+          <p className="mb-3 text-sm text-slate-700">
+            <b>{autoPlan.assignments.size}</b> item akan dimasukkan ke kelompok berikut. Belum ada yang tersimpan.
+          </p>
+          {autoPlan.oversized.length > 0 && (
+            <p role="alert" className="mb-3 rounded-lg bg-amber-50 p-2.5 text-sm text-amber-900">
+              {autoPlan.oversized.join(', ')} berisi lebih dari {MAX_PER_KELOMPOK} item karena satu produk punya banyak batch.
+            </p>
+          )}
+          <div className="max-h-[55vh] space-y-3 overflow-auto">
+            {[...new Set(autoPlan.assignments.values())].sort(compareKelompok).map((label) => {
+              const list = items.filter((i) => autoPlan.assignments.get(i.id) === label).sort(byNameBatch);
+              const existing = items.filter((i) => norm(i.kelompok_koding) === label).length;
+              return (
+                <div key={label} className="rounded-lg border border-slate-200">
+                  <div className="flex items-center justify-between bg-slate-50 px-3 py-1.5 text-sm font-semibold text-slate-800">
+                    <span>{label}</span>
+                    <span className="text-xs font-medium text-slate-500">
+                      +{list.length} item{existing ? ` (sudah berisi ${existing})` : ' · kelompok baru'}
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-slate-100 text-[13px]">
+                    {list.map((i) => (
+                      <li key={i.id} className="flex justify-between gap-3 px-3 py-1">
+                        <span className="font-medium">{i.nama_produk}</span>
+                        <span className="tabular-nums text-slate-600">{i.no_batch ?? '—'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </Modal>
       )}
     </>
   );
