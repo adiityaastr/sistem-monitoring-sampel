@@ -15,9 +15,13 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 | **Detail Project** | Tabel item project (satu brand). Tiap item punya **PIC**, **Tanggal CPB**, dan **Sampel Pertinggal**. Sel diedit langsung, filter per kolom, cari nama/batch, ubah/hapus massal dengan pratinjau, Rekap Monitoring, ekspor Excel. |
 | **List Koding** | Kelompokkan otomatis dengan pratinjau (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
 | **Sampel Belum Ada** | Tampilan otomatis dari item semua project yang sampel pertinggalnya **TIDAK ADA** atau **BELUM DICEK** (tidak ada daftar terpisah). Status dan catatan sampel bisa diubah langsung; yang berubah adalah item aslinya. |
+| **Kualitas Data** | Indikator data bermasalah (batch duplikat, tanpa gramasi/Tanggal CPB/PIC, gramasi beda dari master, status bertentangan, belum dicek terlalu lama, terhapus/di-rollback 30 hari terakhir, tenggat) per brand, plus ringkasan AZH vs EPI dan beban kerja per PIC. |
+| **Transaksi** | Setiap operasi massal (impor, ubah massal, hapus, pulihkan, kelompok koding, tulis lewat AI) tercatat beserta perubahannya. **Rollback** dengan pratinjau; nilai yang sudah diubah lagi setelahnya dilaporkan sebagai konflik dan tidak ditimpa. |
 | **Arsip** | Semua data yang dihapus (web, MCP, API) beserta alasan, siapa, dan kapan. Bisa dipulihkan; project ikut memulihkan item yang terhapus bersamanya. |
 | **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Tiap blok brand menjadi project sendiri (`EPI — SISIPAN x`, `AZH — SISIPAN x`). Batch yang sudah ada (brand + no batch, di project mana pun) dilewati. |
-| **Pengaturan** | Kelola pilihan dropdown (master_options), anggota tim, akses AI, dan **master produk** per brand (nama resmi, kode, sediaan/gramasi/kemasan standar, alias). |
+| **Pengaturan** | Kelola pilihan dropdown (master_options), anggota tim beserta **hak akses** (brand yang boleh dikelola; izin impor, hapus, pulihkan, rollback), akses AI, dan **master produk** per brand. |
+
+Ikon lonceng di header menampilkan **notifikasi**: sampel tidak ada / belum dicek terlalu lama, batch duplikat, batch baru dan perubahan oleh anggota lain, status lama tidak berubah, kelompok koding siap diserahkan, produksi belum selesai, transaksi di-rollback, dan project mendekati/lewat tenggat. "Tandai semua dibaca" tersimpan per anggota.
 
 ### Aturan data
 
@@ -28,6 +32,8 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 - **Master produk.** Saat menambah item, nama produk disarankan dari master; alias otomatis diganti ke nama resmi, sediaan & gramasi kosong terisi dari standar, dan gramasi yang berbeda diberi peringatan.
 - **Riwayat perubahan.** Trigger database mencatat setiap tambah/ubah/hapus item, project, dan master produk ke `audit_log` (kolom lama → baru, siapa, sumber: WEB / AI / API / IMPOR / PULIHKAN). Lihat lewat tombol riwayat di tiap item atau **Riwayat** di halaman project.
 - **Soft delete.** Hapus selalu meminta alasan (fungsi `delete_rows`). Trigger menyalin baris yang dihapus, termasuk item yang ikut terhapus bersama project, ke `deleted_records`, dan `restore_deleted` memulihkannya.
+- **Hak akses per brand.** Anggota hanya melihat dan mengelola brand yang diizinkan (RLS database; admin selalu semua). Izin impor, hapus, pulihkan, dan rollback diatur per anggota; bawaan semua kecuali rollback.
+- **Transaksi.** Fungsi database `apply_item_changes`, `import_items`, `delete_rows`, dan `restore_deleted` membuat satu transaksi tercatat (tabel `transactions`) dan menandai setiap perubahan di riwayat dengan id transaksinya. `rollback_transaction` mengembalikan semuanya (pratinjau dulu).
 - **Pratinjau wajib untuk perubahan massal.** Ubah massal, hapus massal, dan kelompokkan otomatis menampilkan daftar item beserta nilai lama → baru sebelum disimpan. Lewat MCP, tambah/ubah lebih dari satu baris hanya menghasilkan pratinjau sampai dipanggil ulang dengan `simpan=true`.
 
 ### Aturan otomatis
@@ -136,6 +142,14 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 - `list_missing_samples`: item dengan sampel pertinggal `TIDAK ADA` (bawaan), `BELUM DICEK`, atau `semua`; filter `brand`, `project`, `query`.
 - `list_products`: master produk (`brand`, `query` nama/alias/kode, `aktif` true/false/semua).
 - `get_record_history`: riwayat perubahan satu item (`item_id`) atau satu project (`project`), terbaru dulu, berisi kolom lama → baru.
+- Tahap 3: `get_brand_projects`, `get_sample_monitoring` (alias), `list_transactions`, `get_transaction`, `list_archive`,
+  `find_duplicates`, `compare_records` (data web vs data kiriman), `validate_import` / `preview_import` (tanpa menyimpan),
+  `get_data_quality_summary`, `get_missing_fields`.
+- Tulis Tahap 3 (pratinjau dulu, simpan dengan `simpan=true`): `commit_import` (satu transaksi; pilih baris yang diperbarui lewat
+  `perbarui`), `rollback_transaction` (butuh izin rollback), `restore_record` (butuh izin pulihkan). Setiap penyimpanan
+  mengembalikan `transaction_id`.
+- **Hak akses berlaku juga untuk API key**: kunci milik anggota yang dibatasi ke satu brand hanya melihat/mengubah brand itu, dan izin
+  impor/hapus/pulihkan/rollback anggota berlaku di atas izin kunci (tulis/hapus).
 - Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**):
   `create_project` (wajib `brand`), `update_project` (brand tidak bisa diubah), `add_items`, `update_items`, `auto_group_koding`,
   `upsert_products`. Lebih dari satu baris = pratinjau dulu (tidak ada yang tersimpan), simpan dengan `simpan=true` setelah pengguna
@@ -159,7 +173,10 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
   sama ada di dua brand. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`, `kelompok_koding`, `pic` (`-` = tanpa PIC),
   `sampel_pertinggal`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`. `/samples` = item dengan sampel
   pertinggal TIDAK ADA (`?status=BELUM DICEK` atau `semua`). `/search?q=…` = pencarian global (filter `brand`, `project`,
-  `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`).
+  `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`). Tahap 3: `/transactions`, `/transactions/{id}`, `/archive`,
+  `/duplicates`, `/quality`, `/missing-fields`.
+- Endpoint (POST): baca saja `/compare`, `/import/validate`, `/import/preview`; menulis (butuh kunci berizin tulis, tanpa
+  `?simpan=true` hanya pratinjau) `/import/commit`, `/transactions/{id}/rollback`, `/archive/{id}/restore`.
 - Endpoint (DELETE, butuh kunci berizin hapus dan `?alasan=`; langsung menghapus tanpa pratinjau): `/items/{id}` atau `/items?ids=a,b`,
   `/projects/{project}` (khusus admin). Kunci tanpa izin mendapat HTTP 403.
 - Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`

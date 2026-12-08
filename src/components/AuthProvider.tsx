@@ -2,14 +2,30 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { fetchMyMembership } from '../lib/data';
-import type { TeamMember } from '../lib/types';
+import { BRANDS, type Brand, type Izin, type TeamMember } from '../lib/types';
 import { Button, Field, inputCls, Spinner, errMsg } from './ui';
 
 interface AuthState {
   session: Session;
   member: TeamMember;
   isAdmin: boolean;
+  /** brand yang boleh dilihat & dikelola (admin: semua) */
+  brands: Brand[];
+  /** izin tambahan anggota (admin: semua). Ditegakkan juga oleh database. */
+  can: (izin: Izin) => boolean;
   signOut: () => Promise<void>;
+}
+
+/** Izin anggota; kolom yang belum ada (migrasi belum dijalankan) dianggap bawaan. */
+export function memberCan(m: TeamMember, izin: Izin): boolean {
+  if (m.role === 'admin') return true;
+  const v = { impor: m.boleh_impor, hapus: m.boleh_hapus, pulihkan: m.boleh_pulihkan, rollback: m.boleh_rollback }[izin];
+  return v ?? izin !== 'rollback';
+}
+
+export function memberBrands(m: TeamMember): Brand[] {
+  if (m.role === 'admin' || !m.brands?.length) return BRANDS;
+  return BRANDS.filter((b) => m.brands!.includes(b));
 }
 
 const AuthCtx = createContext<AuthState | null>(null);
@@ -65,7 +81,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  return <AuthCtx.Provider value={{ session, member, isAdmin: member.role === 'admin', signOut }}>{children}</AuthCtx.Provider>;
+  return (
+    <AuthCtx.Provider value={{ session, member, isAdmin: member.role === 'admin', brands: memberBrands(member), can: (izin) => memberCan(member, izin), signOut }}>
+      {children}
+    </AuthCtx.Provider>
+  );
 }
 
 function SignOutLink({ onClick }: { onClick: () => void }) {

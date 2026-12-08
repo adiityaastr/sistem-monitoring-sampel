@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Logo, useAuth } from './AuthProvider';
 import { IconChevronDown, IconLogOut, IconMenu } from './icons';
+import { NotificationBell } from './NotificationBell';
 
 const NAV = [
   { to: '/', label: 'Project', end: true },
   { to: '/cari', label: 'Cari' },
+  { to: '/kualitas', label: 'Kualitas Data' },
   { to: '/koding', label: 'List Koding' },
   { to: '/sampel', label: 'Sampel Belum Ada' },
   { to: '/impor', label: 'Impor' },
+  { to: '/transaksi', label: 'Transaksi' },
   { to: '/arsip', label: 'Arsip' },
   { to: '/pengaturan', label: 'Pengaturan' },
 ];
@@ -29,7 +32,7 @@ export function Layout() {
   const mobileNav = useRef<HTMLElement>(null);
   const headerRef = useRef<HTMLElement>(null);
 
-  // HP/tablet: header bisa disembunyikan manual; pilihan diingat di browser ini
+  // HP/tablet/laptop kecil (< 1280px): header bisa disembunyikan manual; pilihan diingat di browser ini
   const [navHidden, setNavHidden] = useState(readNavHidden);
   const toggleNav = (v: boolean) => {
     setNavHidden(v);
@@ -40,7 +43,7 @@ export function Layout() {
     }
   };
 
-  // HP/tablet: geser menu agar halaman aktif selalu terlihat
+  // HP/tablet/laptop kecil (< 1280px): geser menu agar halaman aktif selalu terlihat
   useEffect(() => {
     const nav = mobileNav.current;
     const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -67,16 +70,17 @@ export function Layout() {
 
   return (
     <div className="min-h-screen bg-slate-100">
-      <header ref={headerRef} className={`sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur print:hidden ${navHidden ? 'max-lg:hidden' : ''}`}>
+      <header ref={headerRef} className={`sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur print:hidden ${navHidden ? 'max-xl:hidden' : ''}`}>
         <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-4 px-4">
           <Logo />
-          <nav className="ml-4 hidden gap-1 lg:flex" aria-label="Menu utama">
+          <nav className="ml-4 hidden gap-1 xl:flex" aria-label="Menu utama">
             {NAV.map((n) => (
               <NavItem key={n.to} {...n} />
             ))}
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-3">
-            <span className="hidden max-w-[180px] text-right text-xs leading-tight text-slate-600 sm:block lg:hidden xl:block">
+            <NotificationBell />
+            <span className="hidden max-w-[180px] text-right text-xs leading-tight text-slate-600 sm:block xl:hidden 2xl:block">
               <span className="block truncate font-semibold text-slate-800">{member.nama || member.email}</span>
               {member.role === 'admin' ? 'Admin' : 'Anggota'}
             </span>
@@ -87,7 +91,7 @@ export function Layout() {
             </button>
             <button
               onClick={() => toggleNav(true)}
-              className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 lg:hidden"
+              className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 xl:hidden"
               aria-label="Sembunyikan menu"
               title="Sembunyikan menu agar layar lebih lega"
             >
@@ -96,7 +100,7 @@ export function Layout() {
             </button>
           </div>
         </div>
-        <nav ref={mobileNav} aria-label="Menu utama" className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] lg:hidden">
+        <nav ref={mobileNav} aria-label="Menu utama" className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 [scrollbar-width:none] xl:hidden">
           {NAV.map((n) => (
             <NavItem key={n.to} {...n} />
           ))}
@@ -106,7 +110,7 @@ export function Layout() {
       {navHidden && (
         <button
           onClick={() => toggleNav(false)}
-          className="fixed right-3 top-2.5 z-50 inline-flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg ring-4 ring-white/70 transition-colors hover:bg-slate-700 lg:hidden print:hidden"
+          className="fixed right-3 top-2.5 z-50 inline-flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 text-white shadow-lg ring-4 ring-white/70 transition-colors hover:bg-slate-700 xl:hidden print:hidden"
           aria-label="Tampilkan menu"
           title="Tampilkan menu"
         >

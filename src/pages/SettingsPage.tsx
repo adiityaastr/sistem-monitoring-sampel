@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createMemberAccount, deleteMember, deleteOption, fetchMembers, setMemberPassword, upsertMember, upsertOption } from '../lib/data';
 import { norm } from '../lib/rules';
-import type { MasterOption, OptionKategori, TeamMember } from '../lib/types';
+import { BRANDS, type Brand, type MasterOption, type OptionKategori, type TeamMember } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { KATEGORI_LABEL, SYSTEM_VALUES, useOptions } from '../components/OptionsProvider';
-import { useAuth } from '../components/AuthProvider';
+import { memberBrands, memberCan, useAuth } from '../components/AuthProvider';
 import { McpAccessSection } from '../components/McpAccess';
 import { ProductsSection } from '../components/ProductsSection';
 import { Badge, Button, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
@@ -178,6 +178,7 @@ function MembersSection() {
   const [role, setRole] = useState<'member' | 'admin'>('member');
   const [adding, setAdding] = useState(false);
   const [pwFor, setPwFor] = useState<TeamMember | null>(null);
+  const [accessFor, setAccessFor] = useState<TeamMember | null>(null);
 
   const load = useCallback(() => fetchMembers().then(setMembers, (e) => setError(errMsg(e))), []);
   useEffect(() => {
@@ -246,7 +247,13 @@ function MembersSection() {
                     {m.nama || m.email} {self && <span className="text-xs font-normal text-slate-500">(Anda)</span>}
                   </div>
                   <div className="truncate text-xs text-slate-500">{m.email}</div>
+                  <div className="mt-0.5 text-xs text-slate-600">{accessSummary(m)}</div>
                 </div>
+                {isAdmin && m.role !== 'admin' && (
+                  <Button size="sm" variant="ghost" onClick={() => setAccessFor(m)} title="Atur brand dan izin anggota">
+                    Hak akses
+                  </Button>
+                )}
                 {isAdmin && (
                   <Button size="sm" variant="ghost" onClick={() => setPwFor(m)} title="Buat atau ganti kata sandi login">
                     <IconKey className="h-3.5 w-3.5" />
@@ -316,6 +323,13 @@ function MembersSection() {
         </form>
       )}
 
+      <AccessModal
+        member={accessFor}
+        onClose={() => setAccessFor(null)}
+        onSave={async (patch) => {
+          if (accessFor && (await run(() => upsertMember({ ...accessFor, ...patch }), `Hak akses ${accessFor.nama || accessFor.email} diperbarui`))) setAccessFor(null);
+        }}
+      />
       <SetPasswordModal member={pwFor} onClose={() => setPwFor(null)} onDone={load} />
     </section>
   );
@@ -402,6 +416,90 @@ function SetPasswordModal({ member, onClose, onDone }: { member: TeamMember | nu
           <PasswordInput value={pw} onChange={setPw} autoFocus />
         </Field>
       </form>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ hak akses
+
+const IZIN_LABEL: { key: 'boleh_impor' | 'boleh_hapus' | 'boleh_pulihkan' | 'boleh_rollback'; label: string; hint: string }[] = [
+  { key: 'boleh_impor', label: 'Impor & tambah massal', hint: 'Impor CSV/tempel/Excel dan tambah banyak item sekaligus.' },
+  { key: 'boleh_hapus', label: 'Hapus data', hint: 'Hapus item (masuk Arsip, bisa dipulihkan).' },
+  { key: 'boleh_pulihkan', label: 'Pulihkan dari Arsip', hint: 'Mengembalikan data yang sudah dihapus.' },
+  { key: 'boleh_rollback', label: 'Rollback transaksi', hint: 'Membatalkan satu transaksi massal (impor, ubah massal, hapus) sekaligus.' },
+];
+
+function accessSummary(m: TeamMember): string {
+  if (m.role === 'admin') return 'Admin: semua brand & semua izin';
+  const izin = IZIN_LABEL.filter((x) => memberCan(m, x.key.replace('boleh_', '') as 'impor')).map((x) => x.label.toLowerCase());
+  return `Brand ${memberBrands(m).join(' & ')} · ${izin.length ? izin.join(', ') : 'tanpa izin tambahan'}`;
+}
+
+/** Atur brand yang boleh dikelola dan izin tambahan seorang anggota (rencana §19). */
+function AccessModal({ member, onClose, onSave }: { member: TeamMember | null; onClose: () => void; onSave: (p: Partial<TeamMember>) => Promise<void> }) {
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!member) return;
+    setBrands(memberBrands(member));
+    setFlags(Object.fromEntries(IZIN_LABEL.map((x) => [x.key, memberCan(member, x.key.replace('boleh_', '') as 'impor')])));
+  }, [member]);
+
+  if (!member) return null;
+  const toggleBrand = (b: Brand) => setBrands((cur) => (cur.includes(b) ? cur.filter((x) => x !== b) : BRANDS.filter((x) => x === b || cur.includes(x))));
+
+  return (
+    <Modal
+      open
+      title={`Hak akses — ${member.nama || member.email}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Batal</Button>
+          <Button
+            variant="primary"
+            disabled={busy || brands.length === 0}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSave({ brands, ...flags });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Simpan
+          </Button>
+        </>
+      }
+    >
+      <fieldset className="mb-4">
+        <legend className="mb-1.5 text-sm font-semibold text-slate-800">Brand yang boleh dilihat & dikelola</legend>
+        <div className="flex gap-2">
+          {BRANDS.map((b) => (
+            <label key={b} className={`flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg text-sm font-bold ring-1 ${brands.includes(b) ? 'bg-slate-900 text-white ring-slate-900' : 'bg-white text-slate-700 ring-slate-300'}`}>
+              <input type="checkbox" className="sr-only" checked={brands.includes(b)} onChange={() => toggleBrand(b)} />
+              {b}
+            </label>
+          ))}
+        </div>
+        {brands.length === 0 && <p className="mt-1 text-xs text-rose-700">Pilih minimal satu brand.</p>}
+        <p className="mt-1 text-xs text-slate-500">Project, item, master produk, riwayat, dan arsip brand lain tidak akan terlihat oleh anggota ini.</p>
+      </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="mb-1.5 text-sm font-semibold text-slate-800">Izin tambahan</legend>
+        {IZIN_LABEL.map((x) => (
+          <label key={x.key} className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" className="mt-0.5 h-4 w-4 rounded border-slate-400" checked={Boolean(flags[x.key])} onChange={(e) => setFlags((f) => ({ ...f, [x.key]: e.target.checked }))} />
+            <span>
+              <span className="font-medium text-slate-900">{x.label}</span>
+              <span className="block text-xs text-slate-500">{x.hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
     </Modal>
   );
 }

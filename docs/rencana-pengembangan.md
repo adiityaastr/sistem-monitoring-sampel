@@ -324,7 +324,7 @@ Warna status konsisten (selalu disertai teks):
 11. Audit log dan soft delete.
 12. Import CSV dan data tempel (melengkapi import Excel).
 
-### Tahap 3 — keamanan dan efisiensi
+### Tahap 3 — keamanan dan efisiensi (selesai 08/12/2026)
 
 13. Transaksi dan rollback.
 14. Hak akses per brand.
@@ -347,6 +347,10 @@ Warna status konsisten (selalu disertai teks):
   per brand dengan alias (isi otomatis + peringatan gramasi), riwayat perubahan otomatis (`audit_log`), soft delete dengan
   alasan + menu Arsip untuk memulihkan, serta impor CSV/data tempel dengan pemetaan kolom, normalisasi, perbandingan
   data web vs kiriman, dan penyimpanan satu transaksi.
+- Tahap 3 lengkap: transaksi tercatat untuk semua operasi massal + rollback dengan pratinjau & deteksi konflik (menu Transaksi),
+  hak akses per anggota (brand + izin impor/hapus/pulihkan/rollback, ditegakkan RLS dan fungsi Edge), dashboard Kualitas Data
+  (per brand + gabungan + beban kerja PIC), notifikasi di aplikasi (lonceng), tenggat project, dan tool API/MCP §22.
+  Belum: notifikasi lewat email/WhatsApp (butuh layanan pengirim), lampiran dokumen (§20).
 
 ## Rekomendasi akhir
 

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { AuditEntry, Item, ItemInput, MasterOption, McpToken, Product, Project, SampleMissing, TeamMember } from './types';
+import type { AuditEntry, Item, ItemInput, MasterOption, McpToken, MemberPrefs, Product, Project, RollbackResult, SampleMissing, TeamMember, Transaction } from './types';
 import type { DeletedRecord } from './globalSearch';
 
 function check<T>(res: { data: T | null; error: { message: string } | null }): T {
@@ -59,9 +59,28 @@ export async function updateItem(id: string, patch: Partial<Item>): Promise<Item
   return check(await supabase.from('items').update(patch).eq('id', id).select().single());
 }
 
-export async function updateItems(ids: string[], patch: Partial<Item>): Promise<Item[]> {
+/**
+ * Ubah banyak item dalam SATU transaksi tercatat (bisa di-rollback dari menu Transaksi).
+ * `changes`: per item kolom yang diubah.
+ */
+export async function applyItemChanges(
+  changes: { id: string; changes: Partial<Item> }[],
+  opts: { jenis?: string; label?: string } = {},
+): Promise<{ diubah: number; transaction_id: string | null }> {
+  if (changes.length === 0) return { diubah: 0, transaction_id: null };
+  return check(await supabase.rpc('apply_item_changes', { p_changes: changes, p_jenis: opts.jenis ?? 'UBAH_MASSAL', p_label: opts.label ?? null, p_via: 'WEB' }));
+}
+
+/** Ubah massal (nilai sama untuk semua item) lewat transaksi, lalu kembalikan baris terbaru. */
+export async function updateItems(ids: string[], patch: Partial<Item>, label?: string): Promise<Item[]> {
   if (ids.length === 0) return [];
-  return check(await supabase.from('items').update(patch).in('id', ids).select());
+  await applyItemChanges(
+    ids.map((id) => ({ id, changes: patch })),
+    { label },
+  );
+  const rows: Item[] = [];
+  for (let i = 0; i < ids.length; i += 200) rows.push(...(check(await supabase.from('items').select('*').in('id', ids.slice(i, i + 200))) as Item[]));
+  return rows;
 }
 
 export async function insertItems(rows: ItemInput[]): Promise<Item[]> {
@@ -85,11 +104,12 @@ export async function deleteItems(ids: string[], alasan: string): Promise<void> 
   await deleteRows('items', ids, alasan);
 }
 
-/** Simpan kelompok koding untuk banyak item (satu query per kelompok). */
-export async function assignKelompok(assignments: Map<string, string | null>): Promise<void> {
-  const byLabel = new Map<string | null, string[]>();
-  for (const [id, label] of assignments) byLabel.set(label, [...(byLabel.get(label) ?? []), id]);
-  for (const [label, ids] of byLabel) await updateItems(ids, { kelompok_koding: label });
+/** Simpan kelompok koding untuk banyak item dalam satu transaksi tercatat. */
+export async function assignKelompok(assignments: Map<string, string | null>, label?: string): Promise<void> {
+  await applyItemChanges(
+    [...assignments].map(([id, k]) => ({ id, changes: { kelompok_koding: k } })),
+    { jenis: 'KELOMPOK_KODING', label: label ?? `Kelompokkan otomatis ${assignments.size} item` },
+  );
 }
 
 // ------------------------------------------------------ arsip terhapus
@@ -116,6 +136,38 @@ export async function fetchHistory(filter: { recordId?: string; projectId?: stri
   if (filter.recordId) q = q.eq('record_id', filter.recordId);
   if (filter.projectId) q = q.eq('project_id', filter.projectId);
   return check(await q);
+}
+
+// --------------------------------------------------------- transaksi
+export async function fetchTransactions(filter: { projectId?: string } = {}, limit = 300): Promise<Transaction[]> {
+  let q = supabase.from('transactions').select('*').order('created_at', { ascending: false }).limit(limit);
+  if (filter.projectId) q = q.eq('project_id', filter.projectId);
+  return check(await q);
+}
+
+/** Semua perubahan dalam satu transaksi (urutan kejadian). */
+export async function fetchTransactionChanges(txId: string): Promise<AuditEntry[]> {
+  return check(await supabase.from('audit_log').select('*').eq('transaction_id', txId).order('id'));
+}
+
+/** Rollback transaksi. simpan=false → pratinjau saja (tidak ada yang berubah). */
+export async function rollbackTransaction(txId: string, simpan: boolean): Promise<RollbackResult> {
+  return check(await supabase.rpc('rollback_transaction', { p_tx: txId, p_simpan: simpan }));
+}
+
+/** Perubahan oleh siapa pun sejak waktu tertentu (untuk notifikasi), terbaru dulu. */
+export async function fetchRecentChanges(sinceIso: string, limit = 300): Promise<AuditEntry[]> {
+  return check(await supabase.from('audit_log').select('*').gte('at', sinceIso).order('at', { ascending: false }).limit(limit));
+}
+
+// ------------------------------------------------------- preferensi anggota
+export async function fetchMyPrefs(email: string): Promise<MemberPrefs | null> {
+  const rows = check(await supabase.from('member_prefs').select('email, notif_seen_at, notif_muted').ilike('email', email.replace(/[%_\\]/g, '\\$&'))) as MemberPrefs[];
+  return rows[0] ?? null;
+}
+
+export async function saveMyPrefs(email: string, p: Partial<Omit<MemberPrefs, 'email'>>): Promise<void> {
+  check(await supabase.from('member_prefs').upsert({ email: email.toLowerCase(), ...p, updated_at: new Date().toISOString() }));
 }
 
 // --------------------------------------------------------- master produk

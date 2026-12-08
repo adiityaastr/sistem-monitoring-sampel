@@ -8,6 +8,7 @@ import { useOptions } from './OptionsProvider';
 import { Badge, Button, inputCls, Modal } from './ui';
 import { IconFilter, IconHistory, IconTrash, IconX } from './icons';
 import { HistoryModal } from './HistoryModal';
+import { useAuth } from './AuthProvider';
 import { applySort, dirLabel, type SortState } from '../lib/sorting';
 import { ariaSort, SortHeaderButton, SortMenu } from './SortControls';
 
@@ -124,7 +125,7 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
         </span>
       </div>
 
-      <div className="max-h-[calc(100dvh-11rem)] overflow-auto max-lg:max-h-[calc(100dvh-5rem)] rounded-xl border border-slate-200 bg-white shadow-sm print:max-h-none print:overflow-visible">
+      <div className="max-h-[calc(100dvh-11rem)] overflow-auto max-xl:max-h-[calc(100dvh-5rem)] rounded-xl border border-slate-200 bg-white shadow-sm print:max-h-none print:overflow-visible">
         <table className="w-full border-separate border-spacing-0 text-[13px]">
           <thead className="sticky top-0 z-20 text-left">
             <tr>
@@ -309,6 +310,7 @@ export function BulkBar({
   kelompok: KelompokOptions;
 }) {
   const { options, picOptions } = useOptions();
+  const { can } = useAuth();
   const [key, setKey] = useState(BULK_COLUMNS.find((c) => c.key === 'kemasan')!.key);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -431,10 +433,12 @@ export function BulkBar({
           <Button size="sm" variant="primary" className="flex-1 !bg-sky-500 hover:!bg-sky-400 sm:flex-none" disabled={busy || (col.required && !newValue)} onClick={() => setPreview('apply')}>
             Pratinjau perubahan
           </Button>
-          <Button size="sm" variant="ghost" className="!text-rose-300 hover:!bg-slate-800 sm:ml-auto" onClick={() => setPreview('delete')}>
-            <IconTrash className="h-3.5 w-3.5" />
-            Hapus
-          </Button>
+          {can('hapus') && (
+            <Button size="sm" variant="ghost" className="!text-rose-300 hover:!bg-slate-800 sm:ml-auto" onClick={() => setPreview('delete')}>
+              <IconTrash className="h-3.5 w-3.5" />
+              Hapus
+            </Button>
+          )}
         </div>
       </div>
       <BulkPreview

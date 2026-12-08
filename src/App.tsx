@@ -12,6 +12,8 @@ import { ImportPage } from './pages/ImportPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SearchPage } from './pages/SearchPage';
 import { ArchivePage } from './pages/ArchivePage';
+import { TransactionsPage } from './pages/TransactionsPage';
+import { QualityPage } from './pages/QualityPage';
 
 export function App() {
   if (!isConfigured) {
@@ -33,10 +35,12 @@ export function App() {
                 <Route index element={<ProjectsPage />} />
                 <Route path="project/:id" element={<ProjectDetailPage />} />
                 <Route path="cari" element={<SearchPage />} />
+                <Route path="kualitas" element={<QualityPage />} />
                 <Route path="koding" element={<KodingPage />} />
                 <Route path="sampel" element={<SamplesPage />} />
                 <Route path="impor" element={<ImportPage />} />
                 <Route path="arsip" element={<ArchivePage />} />
+                <Route path="transaksi" element={<TransactionsPage />} />
                 <Route path="pengaturan" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>

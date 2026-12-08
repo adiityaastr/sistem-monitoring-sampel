@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { createProject, fetchItems, fetchProjects, insertItems, updateItems } from '../lib/data';
+import { createProject, fetchItems, fetchProjects, importItems, updateItems } from '../lib/data';
+import { useAuth } from '../components/AuthProvider';
 import { itemKey, readWorkbookFile, type ItemRow, type ParsedWorkbook } from '../lib/excelImport';
 import { SAMPLE_MATCH_INFO, matchMissingSamples, sampleMarkPlan, type SampleCandidate, type SampleMatch } from '../lib/pasteImport';
 import { batchDateLabel, langkahBerikutnya, norm } from '../lib/rules';
@@ -19,6 +20,14 @@ const MODES: { key: Mode; label: string; subtitle: string }[] = [
 
 export function ImportPage() {
   const [mode, setMode] = useState<Mode>('csv');
+  const { can } = useAuth();
+  if (!can('impor'))
+    return (
+      <>
+        <PageHeader title="Impor data" />
+        <EmptyState title="Tidak ada izin impor">Akun Anda belum diberi izin impor. Minta admin mengaktifkannya di Pengaturan → Anggota tim.</EmptyState>
+      </>
+    );
   return (
     <>
       <PageHeader title="Impor data" subtitle={MODES.find((m) => m.key === mode)?.subtitle} />
@@ -202,10 +211,11 @@ function ExcelImport() {
           projCount++;
         }
         const pid = project.id;
-        itemCount += (await insertItems(fresh.map((r) => ({ ...r, project_id: pid })))).length;
+        // satu transaksi tercatat per project (bisa di-rollback dari menu Transaksi)
+        itemCount += (await importItems(pid, fresh, [])).ditambahkan;
       }
       // satu perintah UPDATE untuk semua item yang ditandai
-      markCount += (await updateItems(plan.updateIds, { sampel_pertinggal: 'TIDAK ADA' })).length;
+      markCount += (await updateItems(plan.updateIds, { sampel_pertinggal: 'TIDAK ADA' }, 'Impor Excel lama: tandai sampel pertinggal TIDAK ADA')).length;
       const msg = `Tersimpan: ${projCount} project baru, ${itemCount} item, ${markCount} item ditandai sampel pertinggal TIDAK ADA.`;
       setResult(msg);
       setPreview(null);

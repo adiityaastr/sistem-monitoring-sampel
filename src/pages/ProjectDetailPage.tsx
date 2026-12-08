@@ -400,11 +400,13 @@ function EditProjectModal({ open, project, onClose, onSave }: { open: boolean; p
   const { isAdmin } = useAuth();
   const [nama, setNama] = useState(project.nama);
   const [link, setLink] = useState(project.link_folder_desain ?? '');
+  const [tenggat, setTenggat] = useState(project.tenggat ?? '');
 
   useEffect(() => {
     if (open) {
       setNama(project.nama);
       setLink(project.link_folder_desain ?? '');
+      setTenggat(project.tenggat ?? '');
     }
   }, [open, project]);
 
@@ -445,7 +447,7 @@ Tulis alasan penghapusan:`);
           <Button
             variant="primary"
             onClick={async () => {
-              await onSave({ nama: norm(nama) || project.nama, link_folder_desain: link.trim() || null });
+              await onSave({ nama: norm(nama) || project.nama, link_folder_desain: link.trim() || null, tenggat: tenggat || null });
               onClose();
             }}
           >
@@ -463,6 +465,9 @@ Tulis alasan penghapusan:`);
         </Field>
         <Field label="Link folder desain">
           <input className={inputCls} value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://drive.google.com/…" />
+        </Field>
+        <Field label="Tenggat" hint="Notifikasi muncul 7 hari sebelum tenggat dan setelah lewat.">
+          <input type="date" className={inputCls} value={tenggat} onChange={(e) => setTenggat(e.target.value)} />
         </Field>
       </div>
     </Modal>

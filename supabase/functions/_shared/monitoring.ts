@@ -2,6 +2,11 @@
 // Logika data bersama untuk Edge Function "mcp" (MCP) dan "api" (REST).
 // Semua fungsi di sini BACA-SAJA. Autentikasi memakai API key milik
 // anggota tim (tabel mcp_tokens, hanya hash SHA-256 yang disimpan).
+//
+// HAK AKSES: Edge Function memakai service role (RLS tidak berlaku), jadi
+// batas brand anggota (team_members.brands) DITEGAKKAN DI SINI: setiap fungsi
+// baca menerima `akses` (biasanya KeyOwner) dan hanya mengembalikan data brand
+// yang boleh; project brand lain diperlakukan seperti tidak ada.
 // =====================================================================
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -24,9 +29,45 @@ export class InputError extends Error {
 export const ITEM_COLS =
   "id,project_id,brand,nama_produk,gramasi,no_batch,tanggal_cpb,sediaan,kebutuhan,cek_kemasan,status_desain_manual,file_kemasan,kemasan,kelompok_koding," +
   "diserahkan_ke_koding,tanggal_diserahkan_koding,koding_kemasan,tanggal_terima_koding,diserahkan_ke_produksi,tanggal_diserahkan," +
-  "status_sampel,sampel_pertinggal,tanggal_terima_produksi,selesai,catatan,catatan_sampel,pic,updated_by,updated_at";
+  "status_sampel,sampel_pertinggal,tanggal_terima_produksi,selesai,catatan,catatan_sampel,pic,created_at,updated_by,updated_at";
 
 export const BRANDS = ["EPI", "AZH"] as const;
+export type Brand = (typeof BRANDS)[number];
+
+// ------------------------------------------------------------------ hak akses
+
+/** Batas brand yang boleh dilihat/dikelola. KeyOwner memenuhi bentuk ini. */
+export interface Akses {
+  brands: readonly string[];
+}
+
+/** Tanpa batas brand (hanya untuk uji/pemakaian internal). */
+export const AKSES_PENUH: Akses = { brands: BRANDS };
+
+export const bolehBrand = (a: Akses, brand: unknown): boolean => typeof brand === "string" && a.brands.includes(brand);
+
+/** Data tanpa brand (mis. arsip/transaksi lama atau campuran) boleh dilihat semua anggota, sama dengan RLS. */
+export const bolehBrandAtauKosong = (a: Akses, brand: unknown): boolean => brand === null || brand === undefined || brand === "" || bolehBrand(a, brand);
+
+/** true bila pemilik kunci tidak boleh semua brand. */
+export const aksesTerbatas = (a: Akses): boolean => BRANDS.some((b) => !a.brands.includes(b));
+
+/** Tolak tulis/baca ke brand yang tidak boleh. */
+export function assertBrand(a: Akses, brand: unknown): void {
+  if (!bolehBrand(a, brand)) {
+    throw new InputError(
+      `Anda tidak punya akses ke brand ${brand ?? "(kosong)"}. Brand yang boleh untuk akun Anda: ${a.brands.join(", ") || "(tidak ada)"}.`,
+      403,
+    );
+  }
+}
+
+/** Filter brand opsional untuk operasi baca: divalidasi lalu dicek haknya. */
+export function brandFilter(a: Akses, v: unknown, name = "brand"): Brand | undefined {
+  const b = optionalBrand(v, name);
+  if (b) assertBrand(a, b);
+  return b;
+}
 
 /** Status sampel pertinggal (daftar tetap, terpisah dari status produksi sampel). */
 export const SAMPEL_PERTINGGAL = ["BELUM DICEK", "ADA", "TIDAK ADA", "TIDAK BERLAKU"] as const;
@@ -76,15 +117,30 @@ async function sha256Hex(text: string): Promise<string> {
  * atau parameter URL ?key= / ?token=. Kunci berlaku bila hash-nya terdaftar
  * dan pemiliknya masih anggota tim yang aktif.
  */
-export interface KeyOwner {
+/** Izin anggota (team_members.boleh_*); admin selalu semua. */
+export interface Izin {
+  impor: boolean;
+  hapus: boolean;
+  pulihkan: boolean;
+  rollback: boolean;
+}
+export type NamaIzin = keyof Izin;
+
+export interface KeyOwner extends Akses {
   email: string;
-  /** kunci boleh menambah/mengubah data (hanya dipakai server MCP) */
+  /** kunci boleh menambah/mengubah data (MCP; REST untuk impor, pulihkan, rollback) */
   canWrite: boolean;
   /** kunci boleh menghapus item & sampel (MCP dan REST API) */
   canDelete: boolean;
   /** pemilik kunci ber-peran admin (syarat hapus project) */
   isAdmin: boolean;
+  /** brand yang boleh dilihat & dikelola pemilik kunci (admin: semua) */
+  brands: Brand[];
+  /** izin anggota; berlaku DI SAMPING izin kunci (can_write / can_delete) */
+  izin: Izin;
 }
+
+const MEMBER_COLS = "aktif, role, brands, boleh_impor, boleh_hapus, boleh_pulihkan, boleh_rollback";
 
 export async function authenticateKey(req: Request, db: SupabaseClient): Promise<KeyOwner | null> {
   const url = new URL(req.url);
@@ -95,37 +151,91 @@ export async function authenticateKey(req: Request, db: SupabaseClient): Promise
   const { data: tok } = await db.from("mcp_tokens").select("id, member_email, can_write, can_delete").eq("token_hash", await sha256Hex(key)).maybeSingle();
   if (!tok) return null;
 
-  const { data: member } = await db
-    .from("team_members")
-    .select("aktif, role")
-    .ilike("email", String(tok.member_email).replace(/[%_\\]/g, "\\$&"))
-    .maybeSingle();
+  const pattern = String(tok.member_email).replace(/[%_\\]/g, "\\$&");
+  let res = (await db.from("team_members").select(MEMBER_COLS).ilike("email", pattern).maybeSingle()) as { data: Row | null; error: { message: string } | null };
+  // sebelum migrasi Tahap 3 kolom hak akses belum ada → pakai bawaan migrasi (kedua brand, semua izin kecuali rollback)
+  if (res.error && /brands|boleh_/i.test(res.error.message)) {
+    res = (await db.from("team_members").select("aktif, role").ilike("email", pattern).maybeSingle()) as typeof res;
+  }
+  const member = res.data;
   if (!member?.aktif) return null;
+
+  const isAdmin = member.role === "admin";
+  const memberBrands: unknown[] = Array.isArray(member.brands) ? member.brands : [...BRANDS];
+  const flag = (v: unknown, bawaan: boolean) => isAdmin || (typeof v === "boolean" ? v : bawaan);
 
   // catat pemakaian terakhir (tidak ditunggu)
   db.from("mcp_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", tok.id).then(() => {});
-  return { email: tok.member_email, canWrite: tok.can_write === true, canDelete: tok.can_delete === true, isAdmin: member.role === "admin" };
+  return {
+    email: tok.member_email,
+    canWrite: tok.can_write === true,
+    canDelete: tok.can_delete === true,
+    isAdmin,
+    brands: isAdmin ? [...BRANDS] : BRANDS.filter((b) => memberBrands.includes(b)),
+    izin: {
+      impor: flag(member.boleh_impor, true),
+      hapus: flag(member.boleh_hapus, true),
+      pulihkan: flag(member.boleh_pulihkan, true),
+      rollback: flag(member.boleh_rollback, false),
+    },
+  };
+}
+
+const LABEL_IZIN: Record<NamaIzin, { pesan: string; centang: string }> = {
+  impor: { pesan: "Anda tidak punya izin impor / tambah massal (lebih dari 1 baris sekaligus).", centang: "Impor & tambah massal" },
+  hapus: { pesan: "Anda tidak punya izin menghapus data.", centang: "Hapus data" },
+  pulihkan: { pesan: "Anda tidak punya izin memulihkan data dari arsip.", centang: "Pulihkan dari Arsip" },
+  rollback: { pesan: "Anda tidak punya izin rollback transaksi.", centang: "Rollback transaksi" },
+};
+
+/** Tolak bila anggota pemilik kunci tidak punya izin tersebut (admin selalu boleh). */
+export function requireIzin(who: KeyOwner, izin: NamaIzin): void {
+  if (!who.izin[izin]) {
+    const l = LABEL_IZIN[izin];
+    throw new InputError(`${l.pesan} Minta admin mencentang '${l.centang}' untuk akun Anda di Pengaturan → Anggota tim → Hak akses.`, 403);
+  }
+}
+
+/** Tolak bila API key tidak punya izin tulis. */
+export function requireWrite(who: KeyOwner): void {
+  if (!who.canWrite) {
+    throw new InputError("API key ini hanya boleh membaca. Buat API key dengan izin 'ubah & tambah data' di Pengaturan, bagian Akses AI & API.", 403);
+  }
+}
+
+/** Ringkasan hak akses pemilik kunci (dipakai instruksi MCP & GET /api). */
+export function aksesText(who: KeyOwner): string {
+  const izin = (Object.keys(LABEL_IZIN) as NamaIzin[]).filter((k) => who.izin[k]).map((k) => LABEL_IZIN[k].centang.toLowerCase());
+  return `Pemilik kunci: ${who.email}${who.isAdmin ? " (admin)" : ""}. Brand yang boleh: ${who.brands.join(", ") || "(tidak ada)"}. ` +
+    `Izin kunci: baca${who.canWrite ? ", tambah & ubah" : ""}${who.canDelete ? ", hapus" : ""}. Izin anggota: ${izin.join(", ") || "(tidak ada)"}.`;
 }
 
 // ------------------------------------------------------------------ data
 
-export async function fetchAllItems(db: SupabaseClient, projectId?: string): Promise<Row[]> {
+/** Semua item (hanya brand yang boleh), opsional satu project. */
+export async function fetchAllItems(db: SupabaseClient, akses: Akses, projectId?: string): Promise<Row[]> {
   const out: Row[] = [];
   for (let from = 0; ; from += 1000) {
     let q = db.from("items").select(ITEM_COLS).order("id").range(from, from + 999);
     if (projectId) q = q.eq("project_id", projectId);
+    if (aksesTerbatas(akses)) q = q.in("brand", [...akses.brands]);
     const rows = check(await q) as Row[];
-    out.push(...rows);
+    out.push(...rows.filter((r) => bolehBrand(akses, r.brand)));
     if (rows.length < 1000) return out;
   }
 }
 
-async function fetchProjects(db: SupabaseClient): Promise<Row[]> {
-  return check(await db.from("projects").select("id,brand,nama,link_folder_desain,full_cetak,project_selesai,created_at,updated_at").order("created_at")) as Row[];
+const PROJECT_LIST_COLS = "id,brand,nama,link_folder_desain,full_cetak,project_selesai,created_at,updated_at";
+
+async function fetchProjects(db: SupabaseClient, akses: Akses): Promise<Row[]> {
+  let q = db.from("projects").select(PROJECT_LIST_COLS).order("created_at");
+  if (aksesTerbatas(akses)) q = q.in("brand", [...akses.brands]);
+  return (check(await q) as Row[]).filter((p) => bolehBrand(akses, p.brand));
 }
 
-export async function fetchProjectsList(db: SupabaseClient): Promise<Row[]> {
-  return fetchProjects(db);
+/** Daftar project yang boleh dilihat (brand sesuai hak akses). */
+export async function fetchProjectsList(db: SupabaseClient, akses: Akses): Promise<Row[]> {
+  return fetchProjects(db, akses);
 }
 
 /** Pilih project dari daftar menurut nama/nomor (tanpa brand). Lempar InputError bila ganda. */
@@ -155,9 +265,10 @@ function matchByName(projects: Row[], raw: string): Row | undefined {
  * Cari project dari id, label ("AZH — SISIPAN 14", "AZH - SISIPAN 14", "AZH SISIPAN 14"),
  * nama ("SISIPAN 14"), atau nomor ("14"). Nama/nomor tanpa brand hanya diterima bila
  * cocok dengan tepat satu project; `brand` (opsional) membatasi pencarian.
+ * Project brand yang tidak boleh diakses diperlakukan seperti tidak ada.
  */
-export async function resolveProject(db: SupabaseClient, ref: unknown, brand?: unknown): Promise<Row> {
-  return pickProject(await fetchProjects(db), ref, brand);
+export async function resolveProject(db: SupabaseClient, akses: Akses, ref: unknown, brand?: unknown): Promise<Row> {
+  return pickProject(await fetchProjects(db, akses), ref, brandFilter(akses, brand));
 }
 
 /** Bagian murni dari resolveProject (tanpa database), dipakai juga oleh pencarian global. */
@@ -194,7 +305,9 @@ export function itemView(it: Row, projectLabelText?: string): Json {
   const d = derive(it);
   return {
     id: it.id,
-    ...(projectLabelText ? { project: projectLabelText } : {}),
+    jenis_record: "item",
+    status_record: "aktif",
+    ...(projectLabelText ? { project: projectLabelText, lokasi: projectLabelText } : {}),
     project_id: it.project_id,
     brand: it.brand,
     nama_produk: it.nama_produk,
@@ -224,6 +337,7 @@ export function itemView(it: Row, projectLabelText?: string): Json {
     selesai: it.selesai,
     catatan: it.catatan,
     catatan_sampel: it.catatan_sampel,
+    dibuat_pada: it.created_at ?? null,
     diubah_oleh: it.updated_by,
     diubah_pada: it.updated_at,
   };
@@ -287,9 +401,9 @@ function groupByKelompok(items: Row[]): [string, Row[]][] {
 
 // ------------------------------------------------------------ operasi baca
 
-export async function listProjects(db: SupabaseClient, opts: { sembunyikan_selesai?: boolean; brand?: unknown } = {}): Promise<Json[]> {
-  const brand = optionalBrand(opts.brand);
-  const [projects, items] = await Promise.all([fetchProjects(db), fetchAllItems(db)]);
+export async function listProjects(db: SupabaseClient, akses: Akses, opts: { sembunyikan_selesai?: boolean; brand?: unknown } = {}): Promise<Json[]> {
+  const brand = brandFilter(akses, opts.brand);
+  const [projects, items] = await Promise.all([fetchProjects(db, akses), fetchAllItems(db, akses)]);
   const byProject = new Map<string, Row[]>();
   for (const it of items) byProject.set(it.project_id, [...(byProject.get(it.project_id) ?? []), it]);
   return projects
@@ -298,9 +412,9 @@ export async function listProjects(db: SupabaseClient, opts: { sembunyikan_seles
     .map((p) => projectSummary(p, byProject.get(p.id) ?? []));
 }
 
-export async function getProject(db: SupabaseClient, ref: unknown, brand?: unknown): Promise<Json> {
-  const p = await resolveProject(db, ref, brand);
-  const items = await fetchAllItems(db, p.id);
+export async function getProject(db: SupabaseClient, akses: Akses, ref: unknown, brand?: unknown): Promise<Json> {
+  const p = await resolveProject(db, akses, ref, brand);
+  const items = await fetchAllItems(db, akses, p.id);
   return {
     project: projectSummary(p, items),
     rekap_monitoring: rekapKebutuhan(items),
@@ -333,16 +447,16 @@ export interface ItemFilters {
   offset?: number;
 }
 
-export async function searchItems(db: SupabaseClient, f: ItemFilters, maxLimit = 300): Promise<Json> {
-  const brand = optionalBrand(f.brand);
+export async function searchItems(db: SupabaseClient, akses: Akses, f: ItemFilters, maxLimit = 300): Promise<Json> {
+  const brand = brandFilter(akses, f.brand);
   const pertinggal = optionalPertinggal(f.sampel_pertinggal);
   if (f.langkah_berikutnya && !(STEP_ORDER as string[]).includes(f.langkah_berikutnya)) {
     throw new InputError(`langkah_berikutnya harus salah satu dari: ${STEP_ORDER.join(", ")}.`);
   }
-  const project = f.project ? await resolveProject(db, f.project, brand) : null;
-  const projects = project ? [project] : await fetchProjects(db);
+  const project = f.project ? await resolveProject(db, akses, f.project, brand) : null;
+  const projects = project ? [project] : await fetchProjects(db, akses);
   const names = new Map(projects.map((p) => [p.id, projectLabel(p)]));
-  let items = await fetchAllItems(db, project?.id);
+  let items = await fetchAllItems(db, akses, project?.id);
   const q = norm(f.query);
   if (q) items = items.filter((i) => `${norm(i.nama_produk)} ${norm(i.no_batch)}`.includes(q));
   if (brand) items = items.filter((i) => i.brand === brand);
@@ -373,9 +487,9 @@ export async function searchItems(db: SupabaseClient, f: ItemFilters, maxLimit =
   };
 }
 
-export async function getKodingGroups(db: SupabaseClient, ref: unknown, sertakanSudahDiserahkan = true, brand?: unknown): Promise<Json> {
-  const p = await resolveProject(db, ref, brand);
-  const items = await fetchAllItems(db, p.id);
+export async function getKodingGroups(db: SupabaseClient, akses: Akses, ref: unknown, sertakanSudahDiserahkan = true, brand?: unknown): Promise<Json> {
+  const p = await resolveProject(db, akses, ref, brand);
+  const items = await fetchAllItems(db, akses, p.id);
   const brief = (i: Row) => ({
     id: i.id,
     brand: i.brand,
@@ -442,15 +556,15 @@ function missingStatus(v: unknown): readonly string[] {
   throw new InputError("'status' harus 'TIDAK ADA' (bawaan), 'BELUM DICEK', atau 'semua' (keduanya).");
 }
 
-export async function listMissingSamples(db: SupabaseClient, f: MissingSampleFilters = {}, maxLimit = 300): Promise<Json> {
+export async function listMissingSamples(db: SupabaseClient, akses: Akses, f: MissingSampleFilters = {}, maxLimit = 300): Promise<Json> {
   const status = missingStatus(f.status);
-  const brand = optionalBrand(f.brand);
+  const brand = brandFilter(akses, f.brand);
   const hasProject = f.project !== undefined && f.project !== null && String(f.project).trim() !== "";
-  const project = hasProject ? await resolveProject(db, f.project, brand) : null;
-  const projects = project ? [project] : await fetchProjects(db);
+  const project = hasProject ? await resolveProject(db, akses, f.project, brand) : null;
+  const projects = project ? [project] : await fetchProjects(db, akses);
   const names = new Map(projects.map((p) => [p.id, projectLabel(p)]));
 
-  let items = (await fetchAllItems(db, project?.id)).filter((i) => (STATUS_SAMPEL_BELUM_ADA as readonly string[]).includes(norm(i.sampel_pertinggal)));
+  let items = (await fetchAllItems(db, akses, project?.id)).filter((i) => (STATUS_SAMPEL_BELUM_ADA as readonly string[]).includes(norm(i.sampel_pertinggal)));
   if (brand) items = items.filter((i) => i.brand === brand);
   const q = norm(f.query == null ? "" : String(f.query));
   if (q) items = items.filter((i) => `${norm(i.nama_produk)} ${norm(i.no_batch)} ${norm(i.gramasi)} ${norm(i.pic)}`.includes(q));
@@ -480,10 +594,12 @@ export async function listMissingSamples(db: SupabaseClient, f: MissingSampleFil
 
 export const PRODUCT_COLS = "id,brand,nama,kode,sediaan,gramasi,kemasan,alias,catatan,aktif,updated_by,updated_at";
 
-export async function fetchProducts(db: SupabaseClient, brand?: string): Promise<Row[]> {
+/** Master produk brand yang boleh (opsional satu brand). */
+export async function fetchProducts(db: SupabaseClient, akses: Akses, brand?: string): Promise<Row[]> {
   let q = db.from("products").select(PRODUCT_COLS).order("brand").order("nama");
   if (brand) q = q.eq("brand", brand);
-  return check(await q) as Row[];
+  else if (aksesTerbatas(akses)) q = q.in("brand", [...akses.brands]);
+  return (check(await q) as Row[]).filter((p) => bolehBrand(akses, p.brand));
 }
 
 /**
@@ -520,15 +636,15 @@ export const productView = (p: Row): Json => ({
 });
 
 /** Daftar master produk. aktif: true (bawaan) = hanya aktif, false = hanya nonaktif, 'semua' = keduanya. */
-export async function listProducts(db: SupabaseClient, f: { brand?: unknown; query?: unknown; aktif?: unknown } = {}): Promise<Json> {
-  const brand = optionalBrand(f.brand);
+export async function listProducts(db: SupabaseClient, akses: Akses, f: { brand?: unknown; query?: unknown; aktif?: unknown } = {}): Promise<Json> {
+  const brand = brandFilter(akses, f.brand);
   const a = f.aktif;
   let aktif: boolean | "semua";
   if (a === undefined || a === null || a === "") aktif = true;
   else if (typeof a === "boolean") aktif = a;
   else if (norm(String(a)) === "SEMUA") aktif = "semua";
   else throw new InputError("'aktif' harus true (bawaan), false, atau 'semua'.");
-  let rows = await fetchProducts(db, brand);
+  let rows = await fetchProducts(db, akses, brand);
   if (aktif !== "semua") rows = rows.filter((p) => (p.aktif !== false) === aktif);
   const q = norm(f.query == null ? "" : String(f.query));
   if (q) {
@@ -539,9 +655,9 @@ export async function listProducts(db: SupabaseClient, f: { brand?: unknown; que
 
 // ------------------------------------------------------------ riwayat perubahan
 
-const AUDIT_COLS = "id,table_name,record_id,project_id,action,changes,changed_by,source,at";
+export const AUDIT_COLS = "id,table_name,record_id,project_id,action,changes,changed_by,source,at,transaction_id,brand";
 const AKSI: Record<string, string> = { INSERT: "TAMBAH", UPDATE: "UBAH", DELETE: "HAPUS" };
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** "2026-12-08T01:34:00Z" → "08/12/2026 08:34" (WIB). */
 export function formatWib(ts: unknown): string | null {
@@ -583,6 +699,7 @@ export function formatHistoryEntry(e: Row, recordLabel?: string | null): Json {
     ...(recordLabel ? { record: recordLabel } : {}),
     oleh: e.changed_by ?? null,
     sumber: e.source ?? null,
+    transaction_id: e.transaction_id ?? null,
     perubahan,
     ringkasan,
   };
@@ -596,20 +713,42 @@ const recordLabelOf = (table: string, d: Row | undefined): string | null => {
   return null;
 };
 
-/** Label item (aktif atau dari arsip) untuk daftar riwayat satu project. */
-async function itemLabels(db: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+export interface ItemInfo {
+  label: string;
+  nama_produk: string | null;
+  no_batch: string | null;
+  project_id: string | null;
+  brand: string | null;
+  terhapus: boolean;
+}
+
+/** Info item (aktif atau dari arsip) menurut id: nama, batch, project, brand. */
+export async function itemInfos(db: SupabaseClient, ids: string[]): Promise<Map<string, ItemInfo>> {
+  const out = new Map<string, ItemInfo>();
+  const info = (d: Row, terhapus: boolean): ItemInfo => ({
+    label: `${recordLabelOf("items", d) ?? "item"}${terhapus ? " (terhapus)" : ""}`,
+    nama_produk: d.nama_produk ?? null,
+    no_batch: d.no_batch ?? null,
+    project_id: d.project_id ?? null,
+    brand: d.brand ?? null,
+    terhapus,
+  });
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
-    const live = check(await db.from("items").select("id,nama_produk,no_batch").in("id", chunk)) as Row[];
-    for (const r of live) out.set(r.id, recordLabelOf("items", r)!);
+    const live = check(await db.from("items").select("id,project_id,brand,nama_produk,no_batch").in("id", chunk)) as Row[];
+    for (const r of live) out.set(r.id, info(r, false));
     const missing = chunk.filter((id) => !out.has(id));
     if (missing.length) {
       const gone = check(await db.from("deleted_records").select("record_id,data").eq("table_name", "items").in("record_id", missing)) as Row[];
-      for (const r of gone) if (!out.has(r.record_id)) out.set(r.record_id, `${recordLabelOf("items", r.data) ?? "item"} (terhapus)`);
+      for (const r of gone) if (!out.has(r.record_id)) out.set(r.record_id, info(r.data && typeof r.data === "object" ? r.data : {}, true));
     }
   }
   return out;
+}
+
+/** Label item (aktif atau dari arsip) untuk daftar riwayat satu project. */
+async function itemLabels(db: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
+  return new Map([...(await itemInfos(db, ids))].map(([id, i]) => [id, i.label]));
 }
 
 /**
@@ -618,6 +757,7 @@ async function itemLabels(db: SupabaseClient, ids: string[]): Promise<Map<string
  */
 export async function getRecordHistory(
   db: SupabaseClient,
+  akses: Akses,
   f: { item_id?: unknown; project?: unknown; brand?: unknown; limit?: unknown },
   maxLimit = 300,
 ): Promise<Json> {
@@ -626,11 +766,13 @@ export async function getRecordHistory(
   if (!itemId === !projectRef) throw new InputError("Isi salah satu: 'item_id' (riwayat satu item) atau 'project' (riwayat project beserta itemnya).");
   const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), maxLimit);
   const q = db.from("audit_log").select(AUDIT_COLS).order("at", { ascending: false }).order("id", { ascending: false }).limit(limit);
+  const visible = (rows: Row[]) => rows.filter((e) => bolehBrandAtauKosong(akses, e.brand));
 
   if (itemId) {
     if (!UUID_RE.test(itemId)) throw new InputError(`'item_id' = '${itemId}' bukan id yang valid. Cari id item lewat search_items / global_search.`);
-    const entries = check(await q.eq("record_id", itemId)) as Row[];
+    const notFound = () => new InputError(`Item dengan id '${itemId}' tidak ditemukan dan tidak punya riwayat.`, 404);
     const item = check(await db.from("items").select("id,project_id,brand,nama_produk,no_batch").eq("id", itemId).maybeSingle()) as Row | null;
+    if (item && !bolehBrand(akses, item.brand)) throw notFound();
     let label = recordLabelOf("items", item ?? undefined);
     let projectText: string | null = null;
     if (item) {
@@ -639,11 +781,13 @@ export async function getRecordHistory(
     } else {
       const gone = check(await db.from("deleted_records").select("data,project_nama").eq("record_id", itemId).limit(1)) as Row[];
       if (gone[0]) {
+        if (!bolehBrandAtauKosong(akses, gone[0].data?.brand)) throw notFound();
         label = `${recordLabelOf("items", gone[0].data) ?? "item"} (terhapus)`;
         projectText = gone[0].project_nama ?? null;
       }
     }
-    if (!item && entries.length === 0 && !label) throw new InputError(`Item dengan id '${itemId}' tidak ditemukan dan tidak punya riwayat.`, 404);
+    const entries = visible(check(await q.eq("record_id", itemId)) as Row[]);
+    if (!item && entries.length === 0 && !label) throw notFound();
     return {
       item: { id: itemId, label, project: projectText, masih_ada: !!item },
       limit,
@@ -655,16 +799,21 @@ export async function getRecordHistory(
   let projectId: string;
   let projectText: string;
   try {
-    const p = await resolveProject(db, projectRef, f.brand);
+    const p = await resolveProject(db, akses, projectRef, f.brand);
     projectId = p.id;
     projectText = projectLabel(p);
   } catch (e) {
     // project yang sudah dihapus masih bisa dilihat riwayatnya lewat id
-    if (!(e instanceof InputError) || !UUID_RE.test(projectRef)) throw e;
+    if (!(e instanceof InputError) || e.status === 403 || !UUID_RE.test(projectRef)) throw e;
+    // ... tetapi bukan project (aktif atau arsip) brand yang tidak boleh diakses
+    const live = check(await db.from("projects").select("id,brand").eq("id", projectRef).maybeSingle()) as Row | null;
+    if (live) throw e;
+    const gone = check(await db.from("deleted_records").select("data").eq("table_name", "projects").eq("record_id", projectRef).limit(1)) as Row[];
+    if (gone[0] && !bolehBrandAtauKosong(akses, gone[0].data?.brand)) throw e;
     projectId = projectRef;
     projectText = `${projectRef} (tidak ada lagi)`;
   }
-  const entries = check(await q.eq("project_id", projectId)) as Row[];
+  const entries = visible(check(await q.eq("project_id", projectId)) as Row[]);
   const ids = [...new Set(entries.filter((e) => e.table_name === "items" && e.record_id).map((e) => String(e.record_id)))];
   const labels = await itemLabels(db, ids);
   return {
@@ -741,39 +890,39 @@ export function matchFields(fields: Record<string, unknown>, terms: { phrase: st
   return tokens.filter(([, toks]) => terms.words.some((w) => hit(toks, w))).map(([k]) => k);
 }
 
-async function fetchDeletedRecords(db: SupabaseClient): Promise<Row[]> {
+export const ARCHIVE_COLS = "id,table_name,record_id,project_id,project_nama,data,deleted_by,deleted_via,deleted_at,alasan,restored_at,restored_by,transaction_id";
+
+/** Arsip data terhapus (deleted_records) yang boleh dilihat: brand sesuai hak akses, atau tanpa brand (sama dengan RLS). */
+export async function fetchDeletedRecords(db: SupabaseClient, akses: Akses): Promise<Row[]> {
   const out: Row[] = [];
   for (let from = 0; ; from += 1000) {
-    const rows = check(
-      await db
-        .from("deleted_records")
-        .select("id,table_name,record_id,project_nama,data,deleted_by,deleted_via,deleted_at")
-        .order("deleted_at", { ascending: false })
-        .range(from, from + 999),
-    ) as Row[];
-    out.push(...rows);
+    const rows = check(await db.from("deleted_records").select(ARCHIVE_COLS).order("deleted_at", { ascending: false }).range(from, from + 999)) as Row[];
+    out.push(...rows.filter((r) => bolehBrandAtauKosong(akses, r.data && typeof r.data === "object" ? r.data.brand : null)));
     if (rows.length < 1000) return out;
   }
 }
 
 const TYPE_ORDER: Record<string, number> = { project: 0, item: 1, terhapus: 2 };
 
+/** Nama tabel → jenis record yang ditampilkan ke pengguna. */
+export const JENIS_RECORD: Record<string, string> = { items: "item", projects: "project", products: "produk", sample_missing: "sampel" };
+
 /**
  * Pencarian global (baca-saja): item semua project (aktif & selesai), project itu sendiri,
  * dan arsip data terhapus. Setiap hasil menyebut lokasi datanya.
  */
-export async function globalSearch(db: SupabaseClient, o: GlobalSearchOptions, maxLimit = 200): Promise<Json> {
+export async function globalSearch(db: SupabaseClient, akses: Akses, o: GlobalSearchOptions, maxLimit = 200): Promise<Json> {
   const terms = searchTerms(o.query);
   if (terms.phrase.length < 2) throw new InputError("Parameter 'query' wajib diisi, minimal 2 karakter.");
-  const brand = optionalBrand(o.brand);
+  const brand = brandFilter(akses, o.brand);
   const pertinggal = optionalPertinggal(o.sampel_pertinggal);
   const sertakanTerhapus = o.sertakan_terhapus !== false;
   const limit = Math.min(Math.max(Math.trunc(Number(o.limit)) || 50, 1), maxLimit);
 
   const [projects, items, deleted] = await Promise.all([
-    fetchProjects(db),
-    fetchAllItems(db),
-    sertakanTerhapus ? fetchDeletedRecords(db) : Promise.resolve([] as Row[]),
+    fetchProjects(db, akses),
+    fetchAllItems(db, akses),
+    sertakanTerhapus ? fetchDeletedRecords(db, akses) : Promise.resolve([] as Row[]),
   ]);
   return runGlobalSearch({ projects, items, deleted }, { terms, brand, pertinggal, project: o.project, selesai: o.selesai, limit });
 }
@@ -802,6 +951,8 @@ export function runGlobalSearch(
       if (!cocok) continue;
       projectHits.push({
         tipe: "project",
+        jenis_record: "project",
+        status_record: "aktif",
         id: p.id,
         brand: p.brand,
         project: projectLabel(p),
@@ -833,6 +984,8 @@ export function runGlobalSearch(
   itemMatches.sort((a, b) => (rank.get(a.it.project_id) ?? 1e9) - (rank.get(b.it.project_id) ?? 1e9) || order.get(a.it.id)! - order.get(b.it.id)!);
   const itemHits: Json[] = itemMatches.map(({ it, p, cocok }) => ({
     tipe: "item",
+    jenis_record: "item",
+    status_record: "aktif",
     id: it.id,
     brand: it.brand,
     project: p ? projectLabel(p) : null,
@@ -868,6 +1021,8 @@ export function runGlobalSearch(
     if (!cocok) continue;
     deletedHits.push({
       tipe: "terhapus",
+      jenis_record: JENIS_RECORD[r.table_name] ?? r.table_name,
+      status_record: r.restored_at ? "dipulihkan" : "arsip",
       id: r.record_id,
       arsip_id: r.id,
       tabel_asal: r.table_name,
@@ -884,6 +1039,8 @@ export function runGlobalSearch(
       dihapus_oleh: r.deleted_by,
       dihapus_lewat: r.deleted_via,
       dihapus_pada: r.deleted_at,
+      alasan: r.alasan ?? null,
+      ...(r.restored_at ? { dipulihkan_pada: r.restored_at } : {}),
       cocok_di: cocok,
     });
   }
@@ -898,5 +1055,221 @@ export function runGlobalSearch(
     ditampilkan: page.length,
     ...(all.length > page.length ? { pesan: `Hanya ${page.length} dari ${all.length} hasil ditampilkan. Persempit kata kunci/filter atau naikkan limit.` } : {}),
     hasil: page,
+  };
+}
+
+// ------------------------------------------------------------ transaksi (baca)
+
+export const TX_COLS = "id,jenis,label,brand,project_id,source,created_by,created_at,jumlah,status,rollback_of,rolled_back_at,rolled_back_by,rolled_back_tx";
+export const JENIS_TRANSAKSI = ["IMPOR", "UBAH_MASSAL", "HAPUS", "PULIHKAN", "KELOMPOK_KODING", "ROLLBACK"] as const;
+export const STATUS_TRANSAKSI = ["BERHASIL", "DIBATALKAN"] as const;
+
+/** Satu baris transactions → bentuk yang mudah dibaca. */
+export function transactionView(t: Row, projectText?: string | null): Json {
+  return {
+    id: t.id,
+    jenis: t.jenis,
+    label: t.label,
+    brand: t.brand ?? null,
+    project: projectText ?? null,
+    project_id: t.project_id ?? null,
+    sumber: t.source ?? null,
+    oleh: t.created_by ?? null,
+    waktu: t.created_at,
+    waktu_wib: formatWib(t.created_at),
+    jumlah_perubahan: t.jumlah ?? 0,
+    status: t.status,
+    bisa_di_rollback: t.status === "BERHASIL" && t.jenis !== "ROLLBACK",
+    rollback_dari: t.rollback_of ?? null,
+    ...(t.rolled_back_at
+      ? { di_rollback_pada: t.rolled_back_at, di_rollback_pada_wib: formatWib(t.rolled_back_at), di_rollback_oleh: t.rolled_back_by ?? null, rollback_transaction_id: t.rolled_back_tx ?? null }
+      : {}),
+  };
+}
+
+function enumFilter(v: unknown, values: readonly string[], name: string): string | undefined {
+  const s = norm(v == null ? "" : String(v).replace(/\s+/g, "_"));
+  if (!s) return undefined;
+  if (!values.includes(s)) throw new InputError(`'${name}' harus salah satu dari: ${values.join(", ")}.`);
+  return s;
+}
+
+/** Label project menurut id (hanya project yang boleh dilihat). */
+async function projectLabels(db: SupabaseClient, akses: Akses): Promise<Map<string, string>> {
+  return new Map((await fetchProjects(db, akses)).map((p) => [p.id, projectLabel(p)]));
+}
+
+/**
+ * Daftar transaksi (operasi massal yang tercatat), terbaru dulu. Transaksi tanpa brand
+ * (campuran) ikut tampil seperti RLS; detail perubahannya tetap disaring per brand.
+ */
+export async function listTransactions(
+  db: SupabaseClient,
+  akses: Akses,
+  f: { project?: unknown; brand?: unknown; jenis?: unknown; status?: unknown; limit?: unknown } = {},
+  maxLimit = 200,
+): Promise<Json> {
+  const brand = brandFilter(akses, f.brand);
+  const jenis = enumFilter(f.jenis, JENIS_TRANSAKSI, "jenis");
+  const status = enumFilter(f.status, STATUS_TRANSAKSI, "status");
+  const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), maxLimit);
+  const hasProject = f.project !== undefined && f.project !== null && String(f.project).trim() !== "";
+  const project = hasProject ? await resolveProject(db, akses, f.project, brand) : null;
+
+  const rows: Row[] = [];
+  for (let from = 0; rows.length < limit; from += 500) {
+    let q = db.from("transactions").select(TX_COLS).order("created_at", { ascending: false }).range(from, from + 499);
+    if (project) q = q.eq("project_id", project.id);
+    if (brand) q = q.eq("brand", brand);
+    if (jenis) q = q.eq("jenis", jenis);
+    if (status) q = q.eq("status", status);
+    const chunk = check(await q) as Row[];
+    rows.push(...chunk.filter((t) => bolehBrandAtauKosong(akses, t.brand)));
+    if (chunk.length < 500) break;
+  }
+  rows.splice(limit);
+  const labels = await projectLabels(db, akses);
+  return {
+    ...(project ? { filter_project: projectLabel(project) } : {}),
+    limit,
+    ditampilkan: rows.length,
+    transaksi: rows.map((t) => transactionView(t, t.project_id ? labels.get(t.project_id) ?? null : null)),
+  };
+}
+
+/** Ambil header transaksi yang boleh dilihat; transaksi brand lain = tidak ditemukan. */
+export async function loadTransaction(db: SupabaseClient, akses: Akses, id: unknown): Promise<Row> {
+  const txId = String(id ?? "").trim();
+  if (!UUID_RE.test(txId)) throw new InputError(`'transaction_id' = '${txId}' bukan id transaksi yang valid. Lihat daftar lewat list_transactions.`);
+  const t = check(await db.from("transactions").select(TX_COLS).eq("id", txId).maybeSingle()) as Row | null;
+  if (!t || !bolehBrandAtauKosong(akses, t.brand)) throw new InputError(`Transaksi '${txId}' tidak ditemukan.`, 404);
+  return t;
+}
+
+/** Semua baris audit_log satu transaksi (urut id). */
+export async function fetchTransactionEntries(db: SupabaseClient, txId: string, max = 5000): Promise<Row[]> {
+  const out: Row[] = [];
+  for (let from = 0; from < max; from += 1000) {
+    const rows = check(await db.from("audit_log").select(AUDIT_COLS).eq("transaction_id", txId).order("id").range(from, from + 999)) as Row[];
+    out.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return out;
+}
+
+/** Detail satu transaksi: header + setiap perubahan (lama → baru) beserta nama produk/batch dan project. */
+export async function getTransaction(db: SupabaseClient, akses: Akses, f: { transaction_id?: unknown; limit?: unknown }, maxLimit = 2000): Promise<Json> {
+  const t = await loadTransaction(db, akses, f.transaction_id);
+  const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 500, 1), maxLimit);
+  const all = await fetchTransactionEntries(db, t.id);
+  const entries = all.filter((e) => bolehBrandAtauKosong(akses, e.brand));
+  const page = entries.slice(0, limit);
+  const labels = await projectLabels(db, akses);
+  const ids = [...new Set(page.filter((e) => e.table_name === "items" && e.record_id).map((e) => String(e.record_id)))];
+  const infos = await itemInfos(db, ids);
+  const perAksi: Record<string, number> = {};
+  for (const e of entries) perAksi[AKSI[e.action] ?? e.action] = (perAksi[AKSI[e.action] ?? e.action] ?? 0) + 1;
+  return {
+    transaksi: transactionView(t, t.project_id ? labels.get(t.project_id) ?? null : null),
+    jumlah: { perubahan: entries.length, per_aksi: perAksi, ...(all.length > entries.length ? { disembunyikan_brand_lain: all.length - entries.length } : {}) },
+    ditampilkan: page.length,
+    ...(entries.length > page.length ? { pesan: `Hanya ${page.length} dari ${entries.length} perubahan ditampilkan. Naikkan limit untuk melihat sisanya.` } : {}),
+    perubahan: page.map((e) => {
+      const info = e.table_name === "items" && e.record_id ? infos.get(String(e.record_id)) : undefined;
+      const projectText = e.project_id ? labels.get(e.project_id) ?? null : null;
+      return {
+        ...formatHistoryEntry(e, info?.label ?? (e.table_name === "projects" ? projectText : null)),
+        brand: e.brand ?? info?.brand ?? null,
+        project: projectText,
+        nama_produk: info?.nama_produk ?? null,
+        no_batch: info?.no_batch ?? null,
+      };
+    }),
+  };
+}
+
+// ------------------------------------------------------------ arsip (baca)
+
+const TABEL_ARSIP: Record<string, string> = {
+  ITEM: "items", ITEMS: "items", PROJECT: "projects", PROJECTS: "projects", PROYEK: "projects",
+  PRODUK: "products", PRODUCT: "products", PRODUCTS: "products", SAMPEL: "sample_missing", SAMPLE_MISSING: "sample_missing",
+};
+
+/** Satu baris deleted_records → tampilan record arsip (jenis, status arsip/dipulihkan, lokasi, isi, siapa & alasan). */
+export function archiveView(r: Row): Json {
+  const d: Row = r.data && typeof r.data === "object" ? r.data : {};
+  const isProject = r.table_name === "projects";
+  const b = d.brand ?? null;
+  const namaProject = isProject ? d.nama : r.project_nama;
+  const label = namaProject ? (String(namaProject).includes(" — ") ? String(namaProject) : projectLabel({ brand: b, nama: namaProject })) : null;
+  return {
+    arsip_id: r.id,
+    jenis_record: JENIS_RECORD[r.table_name] ?? r.table_name,
+    status_record: r.restored_at ? "dipulihkan" : "arsip",
+    record_id: r.record_id,
+    brand: b,
+    project: label,
+    lokasi: label ? `${label} (arsip)` : "arsip",
+    project_id: isProject ? r.record_id : d.project_id ?? r.project_id ?? null,
+    nama_produk: d.nama_produk ?? null,
+    nama: d.nama ?? null,
+    no_batch: d.no_batch ?? null,
+    gramasi: d.gramasi ?? null,
+    tanggal_cpb: d.tanggal_cpb ?? null,
+    pic: d.pic ?? null,
+    kelompok_koding: d.kelompok_koding ?? null,
+    diserahkan_ke_koding: d.diserahkan_ke_koding ?? null,
+    koding_kemasan: d.koding_kemasan ?? null,
+    diserahkan_ke_produksi: d.diserahkan_ke_produksi ?? null,
+    status_sampel: d.status_sampel ?? null,
+    sampel_pertinggal: d.sampel_pertinggal ?? null,
+    selesai: d.selesai ?? d.project_selesai ?? null,
+    dibuat_pada: d.created_at ?? null,
+    diubah_oleh: d.updated_by ?? null,
+    diubah_pada: d.updated_at ?? null,
+    dihapus_oleh: r.deleted_by ?? null,
+    dihapus_lewat: r.deleted_via ?? null,
+    dihapus_pada: r.deleted_at ?? null,
+    dihapus_pada_wib: formatWib(r.deleted_at),
+    alasan: r.alasan ?? null,
+    transaction_id: r.transaction_id ?? null,
+    ...(r.restored_at ? { dipulihkan_pada: r.restored_at, dipulihkan_oleh: r.restored_by ?? null } : {}),
+  };
+}
+
+/** Daftar arsip data terhapus (bisa dipulihkan dengan restore_record). Bawaan hanya yang belum dipulihkan. */
+export async function listArchive(
+  db: SupabaseClient,
+  akses: Akses,
+  f: { brand?: unknown; table?: unknown; query?: unknown; sertakan_dipulihkan?: unknown; limit?: unknown } = {},
+  maxLimit = 300,
+): Promise<Json> {
+  const brand = brandFilter(akses, f.brand);
+  const tRaw = norm(f.table == null ? "" : String(f.table));
+  const table = tRaw ? TABEL_ARSIP[tRaw.replace(/\s+/g, "_")] : undefined;
+  if (tRaw && !table) throw new InputError("'table' harus salah satu dari: item, project, produk, sampel.");
+  const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), maxLimit);
+  const terms = searchTerms(f.query);
+
+  let rows = await fetchDeletedRecords(db, akses);
+  if (f.sertakan_dipulihkan !== true) rows = rows.filter((r) => !r.restored_at);
+  if (table) rows = rows.filter((r) => r.table_name === table);
+  if (brand) rows = rows.filter((r) => r.data?.brand === brand);
+  if (terms.phrase) {
+    rows = rows.filter((r) => {
+      const d: Row = r.data && typeof r.data === "object" ? r.data : {};
+      return matchFields(
+        { nama_produk: d.nama_produk, nama: d.nama, no_batch: d.no_batch, gramasi: d.gramasi, pic: d.pic, project: r.project_nama, alasan: r.alasan, dihapus_oleh: r.deleted_by },
+        terms,
+      ) !== null;
+    });
+  }
+  const page = rows.slice(0, limit);
+  return {
+    total_cocok: rows.length,
+    limit,
+    ditampilkan: page.length,
+    pesan: "Pulihkan dengan restore_record (REST: POST /archive/{arsip_id}/restore) memakai arsip_id; pratinjau dulu, simpan setelah pengguna setuju.",
+    arsip: page.map(archiveView),
   };
 }

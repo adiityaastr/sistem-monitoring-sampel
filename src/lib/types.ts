@@ -11,6 +11,8 @@ export interface Project {
   brand: Brand;
   nama: string;
   link_folder_desain: string | null;
+  /** tenggat waktu project (YYYY-MM-DD) */
+  tenggat?: string | null;
   full_cetak: string;
   project_selesai: string;
   created_at?: string;
@@ -103,6 +105,8 @@ export interface AuditEntry {
   /** WEB, AI, API, IMPOR, PULIHKAN, MCP */
   source: string | null;
   at: string;
+  transaction_id?: string | null;
+  brand?: Brand | null;
 }
 
 export type OptionKategori = 'status' | 'sediaan' | 'kebutuhan' | 'kemasan' | 'status_sampel' | 'pic';
@@ -121,6 +125,65 @@ export interface TeamMember {
   nama: string | null;
   role: 'admin' | 'member';
   aktif: boolean;
+  /** brand yang boleh dilihat & dikelola (admin selalu semua) */
+  brands?: Brand[];
+  boleh_impor?: boolean;
+  boleh_hapus?: boolean;
+  boleh_pulihkan?: boolean;
+  boleh_rollback?: boolean;
+}
+
+export type Izin = 'impor' | 'hapus' | 'pulihkan' | 'rollback';
+
+/** Satu operasi massal yang tercatat (tabel transactions). */
+export interface Transaction {
+  id: string;
+  /** IMPOR, UBAH_MASSAL, HAPUS, PULIHKAN, KELOMPOK_KODING, ROLLBACK */
+  jenis: string;
+  label: string;
+  brand: Brand | null;
+  project_id: string | null;
+  source: string | null;
+  created_by: string | null;
+  created_at: string;
+  jumlah: number;
+  status: 'BERHASIL' | 'DIBATALKAN';
+  rollback_of: string | null;
+  rolled_back_at: string | null;
+  rolled_back_by: string | null;
+  rolled_back_tx: string | null;
+}
+
+export interface RollbackPlanStep {
+  aksi: 'PULIHKAN' | 'KEMBALIKAN' | 'HAPUS';
+  tabel: string;
+  record_id: string;
+  nama: string;
+  kolom?: Record<string, { sekarang: unknown; menjadi: unknown }>;
+}
+
+export interface RollbackConflict {
+  tabel: string;
+  record_id: string;
+  nama?: string;
+  kolom?: string;
+  sekarang?: unknown;
+  nilai_transaksi?: unknown;
+  alasan: string;
+}
+
+export interface RollbackResult {
+  transaksi: string;
+  disimpan: boolean;
+  rencana: RollbackPlanStep[];
+  konflik: RollbackConflict[];
+  rollback_transaction_id: string | null;
+}
+
+export interface MemberPrefs {
+  email: string;
+  notif_seen_at: string | null;
+  notif_muted: string[];
 }
 
 /** Token akses MCP untuk asisten AI (hanya hash yang disimpan di database). */

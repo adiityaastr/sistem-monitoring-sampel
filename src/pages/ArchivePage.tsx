@@ -8,6 +8,7 @@ import { BRANDS } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { Badge, Button, EmptyState, ErrorBox, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
 import { IconSearch } from '../components/icons';
+import { useAuth } from '../components/AuthProvider';
 
 const TABLE_LABEL: Record<string, string> = { items: 'Item', projects: 'Project', products: 'Master produk', sample_missing: 'Sampel (lama)' };
 
@@ -24,6 +25,7 @@ function when(iso: string): string {
 /** Arsip data terhapus (soft delete, rencana §17): lihat alasan, siapa, kapan, lalu pulihkan. */
 export function ArchivePage() {
   const toast = useToast();
+  const { can } = useAuth();
   const [rows, setRows] = useState<DeletedRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -133,7 +135,7 @@ export function ArchivePage() {
                     </div>
                   )}
                 </div>
-                {!d.restored_at && (
+                {!d.restored_at && can('pulihkan') && (
                   <Button size="sm" className="shrink-0" onClick={() => setTarget(d)}>
                     Pulihkan…
                   </Button>

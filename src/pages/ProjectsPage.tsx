@@ -5,6 +5,7 @@ import { langkahBerikutnya, norm, STEP_ORDER, type Step } from '../lib/rules';
 import { STEP_BAR } from '../lib/badge';
 import { BRANDS, type Brand, type Item, type Project } from '../lib/types';
 import { projectLabel } from '../lib/project';
+import { useAuth } from '../components/AuthProvider';
 import { PageHeader } from '../components/Layout';
 import { Badge, Button, EmptyState, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
 import { IconPlus } from '../components/icons';
@@ -128,7 +129,10 @@ function ProjectCard({ project, items }: { project: Project; items: Item[] }) {
             <span className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 text-xs font-bold text-white">{project.brand}</span>
             <span className="truncate">{project.nama}</span>
           </h3>
-          <p className="mt-0.5 text-sm text-slate-600">{total} item</p>
+          <p className="mt-0.5 text-sm text-slate-600">
+            {total} item
+            {project.tenggat && <TenggatBadge tenggat={project.tenggat} done={norm(project.project_selesai) === 'SUDAH'} />}
+          </p>
         </div>
         <div className="text-right">
           <div className="text-2xl font-bold tabular-nums text-slate-900">{pct}%</div>
@@ -167,7 +171,8 @@ function ProjectCard({ project, items }: { project: Project; items: Item[] }) {
 function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nav = useNavigate();
   const toast = useToast();
-  const [brand, setBrand] = useState<Brand | ''>('');
+  const { brands } = useAuth();
+  const [brand, setBrand] = useState<Brand | ''>(brands.length === 1 ? brands[0] : '');
   const [nama, setNama] = useState('');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -203,7 +208,7 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
       <div className="space-y-4">
         <Field label="Brand" hint="Satu project hanya untuk satu brand. Brand tidak bisa diganti setelah project berisi item.">
           <div className="flex gap-2" role="radiogroup" aria-label="Brand">
-            {BRANDS.map((b) => (
+            {brands.map((b) => (
               <button
                 key={b}
                 type="button"
@@ -225,5 +230,21 @@ function NewProjectModal({ open, onClose }: { open: boolean; onClose: () => void
         </Field>
       </div>
     </Modal>
+  );
+}
+
+/** Tenggat project: merah bila lewat, kuning bila ≤ 7 hari lagi (selalu dengan teks). */
+function TenggatBadge({ tenggat, done }: { tenggat: string; done: boolean }) {
+  const [y, m, d] = tenggat.split('-').map(Number);
+  const days = Math.round((new Date(y, m - 1, d).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
+  const label = `tenggat ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+  const cls = done ? 'text-slate-500' : days < 0 ? 'font-semibold text-rose-700' : days <= 7 ? 'font-semibold text-amber-800' : 'text-slate-600';
+  const note = done ? '' : days < 0 ? ` (lewat ${-days} hari)` : days <= 7 ? ` (${days === 0 ? 'hari ini' : `${days} hari lagi`})` : '';
+  return (
+    <span className={cls}>
+      {' · '}
+      {label}
+      {note}
+    </span>
   );
 }
