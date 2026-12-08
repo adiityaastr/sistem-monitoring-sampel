@@ -6,7 +6,8 @@ import { DateCell, DesainCell, KelompokSelect, LinkCell, PicSelect, SelectCell, 
 import type { KelompokOptions } from '../lib/koding';
 import { useOptions } from './OptionsProvider';
 import { Badge, Button, inputCls, Modal } from './ui';
-import { IconFilter, IconTrash, IconX } from './icons';
+import { IconFilter, IconHistory, IconTrash, IconX } from './icons';
+import { HistoryModal } from './HistoryModal';
 import { applySort, dirLabel, type SortState } from '../lib/sorting';
 import { ariaSort, SortHeaderButton, SortMenu } from './SortControls';
 
@@ -43,6 +44,7 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
   const { options, picOptions } = useOptions();
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [showFilters, setShowFilters] = useState(false);
+  const [historyOf, setHistoryOf] = useState<Item | null>(null);
 
   const rows = useMemo(() => sortItems(items).map((it) => ({ it, d: derive(it) })), [items]);
 
@@ -196,8 +198,19 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
                     >
                       <Cell col={c} item={it} d={d} options={c.choices ?? (c.type === 'pic' ? picOptions : c.kategori ? options[c.kategori] : [])} onPatch={onPatch} kelompok={kelompok} />
                       {c.key === 'nama_produk' && (
-                        <div className="mt-0.5 px-2 print:hidden" title="Langkah berikutnya">
-                          <Badge value={d.langkah} className="!text-[11px]" />
+                        <div className="mt-0.5 flex items-center gap-1 px-2 print:hidden">
+                          <span title="Langkah berikutnya">
+                            <Badge value={d.langkah} className="!text-[11px]" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setHistoryOf(it)}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-800"
+                            aria-label={`Riwayat perubahan ${it.nama_produk} ${it.no_batch ?? ''}`}
+                            title="Riwayat perubahan"
+                          >
+                            <IconHistory className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       )}
                     </td>
@@ -208,6 +221,12 @@ export function ItemTable({ items, search, onPatch, selected, setSelected, kelom
           </tbody>
         </table>
       </div>
+      <HistoryModal
+        open={historyOf !== null}
+        title={historyOf ? `Riwayat — ${historyOf.nama_produk} ${historyOf.no_batch ?? ''}` : 'Riwayat'}
+        recordId={historyOf?.id}
+        onClose={() => setHistoryOf(null)}
+      />
     </div>
   );
 }
@@ -286,7 +305,7 @@ export function BulkBar({
   items: Item[];
   onClear: () => void;
   onApply: (patch: Partial<Item>) => Promise<void>;
-  onDelete: () => Promise<void>;
+  onDelete: (alasan: string) => Promise<void>;
   kelompok: KelompokOptions;
 }) {
   const { options, picOptions } = useOptions();
@@ -322,10 +341,10 @@ export function BulkBar({
     }
   };
 
-  const remove = async () => {
+  const remove = async (alasan: string) => {
     setBusy(true);
     try {
-      await onDelete();
+      await onDelete(alasan);
       setPreview(null);
     } finally {
       setBusy(false);
@@ -425,7 +444,7 @@ export function BulkBar({
         newValue={newValue}
         busy={busy}
         onCancel={() => setPreview(null)}
-        onConfirm={preview === 'delete' ? remove : apply}
+        onConfirm={(alasan) => (preview === 'delete' ? remove(alasan) : apply())}
       />
     </div>
   );
@@ -461,8 +480,10 @@ function BulkPreview({
   newValue: string | null;
   busy: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (alasan: string) => void;
 }) {
+  const [alasan, setAlasan] = useState('');
+  useEffect(() => setAlasan(''), [mode]);
   if (!mode) return null;
   const isDelete = mode === 'delete';
   const nv = newText(col, newValue);
@@ -479,7 +500,7 @@ function BulkPreview({
       footer={
         <>
           <Button onClick={onCancel}>Batal</Button>
-          <Button variant={isDelete ? 'danger' : 'primary'} disabled={busy || changed === 0} onClick={onConfirm}>
+          <Button variant={isDelete ? 'danger' : 'primary'} disabled={busy || changed === 0 || (isDelete && !alasan.trim())} onClick={() => onConfirm(alasan.trim())}>
             {busy ? 'Menyimpan…' : isDelete ? `Ya, hapus ${items.length} item` : `Simpan ${changed} perubahan`}
           </Button>
         </>
@@ -488,7 +509,7 @@ function BulkPreview({
       <p className="mb-3 text-sm text-slate-700">
         {isDelete ? (
           <>
-            Item berikut akan dihapus. Data yang dihapus <b>tidak bisa dikembalikan</b> dari aplikasi.
+            Item berikut akan dihapus dan disimpan di <b>Arsip</b>, jadi masih bisa dipulihkan.
           </>
         ) : (
           <>
@@ -497,6 +518,18 @@ function BulkPreview({
           </>
         )}
       </p>
+      {isDelete && (
+        <label className="mb-3 block text-sm">
+          <span className="font-semibold text-slate-800">Alasan penghapusan (wajib)</span>
+          <textarea
+            className={`${inputCls} mt-1 !h-auto py-2`}
+            rows={2}
+            value={alasan}
+            onChange={(e) => setAlasan(e.target.value)}
+            placeholder="Mis. data ganda, salah input project, batch dibatalkan…"
+          />
+        </label>
+      )}
       <div className="max-h-[50vh] overflow-auto rounded-lg border border-slate-200">
         <table className="w-full text-left text-[13px]">
           <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-700">

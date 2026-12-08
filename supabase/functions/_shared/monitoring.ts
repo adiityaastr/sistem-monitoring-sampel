@@ -409,15 +409,271 @@ export async function getKodingGroups(db: SupabaseClient, ref: unknown, sertakan
   return { project: projectLabel(p), brand: p.brand, kelompok, belum_berkelompok: belum.map(brief) };
 }
 
-export async function listMissingSamples(db: SupabaseClient, f: { brand?: string; query?: string; selesai?: boolean } = {}): Promise<Json> {
-  let rows = check(
-    await db.from("sample_missing").select("id,brand,nama_produk,gramasi,no_batch,sediaan,cek_kemasan,kemasan,selesai,updated_by,updated_at").order("nama_produk"),
-  ) as Row[];
-  if (f.brand) rows = rows.filter((r) => r.brand === f.brand);
-  const q = norm(f.query);
-  if (q) rows = rows.filter((r) => `${norm(r.nama_produk)} ${norm(r.no_batch)}`.includes(q));
-  if (typeof f.selesai === "boolean") rows = rows.filter((r) => isSudah(r.selesai) === f.selesai);
-  return { total: rows.length, sampel: rows };
+// ------------------------------------------------------------ sampel belum ada (tampilan item)
+
+/** Pesan untuk tool/endpoint lama tabel sample_missing yang tidak dipakai lagi. */
+export const PESAN_SAMPEL_LAMA =
+  "Daftar 'Sampel Belum Ada' terpisah (tabel sample_missing) tidak dipakai lagi. 'Sampel Belum Ada' kini tampilan dari item project: " +
+  "item dengan sampel_pertinggal 'TIDAK ADA' atau 'BELUM DICEK'. Untuk mencatat sampel, pakai add_items (item baru) atau update_items " +
+  "(item yang sudah ada, cari id-nya lewat search_items / global_search) dengan sampel_pertinggal: 'TIDAK ADA', 'BELUM DICEK', 'ADA', atau 'TIDAK BERLAKU'. " +
+  "Untuk melihat daftarnya pakai list_missing_samples (REST: GET /samples).";
+
+export const STATUS_SAMPEL_BELUM_ADA = ["TIDAK ADA", "BELUM DICEK"] as const;
+
+export interface MissingSampleFilters {
+  /** 'TIDAK ADA' (bawaan), 'BELUM DICEK', atau 'semua' (keduanya) */
+  status?: unknown;
+  brand?: unknown;
+  project?: unknown;
+  query?: unknown;
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * "Sampel Belum Ada" = item (satu sumber data) yang sampel pertinggalnya TIDAK ADA
+ * atau BELUM DICEK. Bawaan hanya TIDAK ADA.
+ */
+function missingStatus(v: unknown): readonly string[] {
+  const raw = norm(v == null ? "" : String(v).replace(/_/g, " "));
+  if (!raw) return ["TIDAK ADA"];
+  if (raw === "SEMUA") return STATUS_SAMPEL_BELUM_ADA;
+  if ((STATUS_SAMPEL_BELUM_ADA as readonly string[]).includes(raw)) return [raw];
+  throw new InputError("'status' harus 'TIDAK ADA' (bawaan), 'BELUM DICEK', atau 'semua' (keduanya).");
+}
+
+export async function listMissingSamples(db: SupabaseClient, f: MissingSampleFilters = {}, maxLimit = 300): Promise<Json> {
+  const status = missingStatus(f.status);
+  const brand = optionalBrand(f.brand);
+  const hasProject = f.project !== undefined && f.project !== null && String(f.project).trim() !== "";
+  const project = hasProject ? await resolveProject(db, f.project, brand) : null;
+  const projects = project ? [project] : await fetchProjects(db);
+  const names = new Map(projects.map((p) => [p.id, projectLabel(p)]));
+
+  let items = (await fetchAllItems(db, project?.id)).filter((i) => (STATUS_SAMPEL_BELUM_ADA as readonly string[]).includes(norm(i.sampel_pertinggal)));
+  if (brand) items = items.filter((i) => i.brand === brand);
+  const q = norm(f.query == null ? "" : String(f.query));
+  if (q) items = items.filter((i) => `${norm(i.nama_produk)} ${norm(i.no_batch)} ${norm(i.gramasi)} ${norm(i.pic)}`.includes(q));
+  const jumlah = {
+    tidak_ada: items.filter((i) => norm(i.sampel_pertinggal) === "TIDAK ADA").length,
+    belum_dicek: items.filter((i) => norm(i.sampel_pertinggal) === "BELUM DICEK").length,
+  };
+  items = items.filter((i) => status.includes(norm(i.sampel_pertinggal)));
+
+  const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || maxLimit, 1), maxLimit);
+  const offset = Math.max(Math.trunc(Number(f.offset)) || 0, 0);
+  const sorted = sortItems(items);
+  const page = sorted.slice(offset, offset + limit);
+  return {
+    filter_status: status.length > 1 ? "semua (TIDAK ADA + BELUM DICEK)" : status[0],
+    ...(project ? { filter_project: projectLabel(project) } : {}),
+    jumlah,
+    total_cocok: sorted.length,
+    offset,
+    limit,
+    ditampilkan: page.length,
+    items: page.map((i) => itemView(i, names.get(i.project_id))),
+  };
+}
+
+// ------------------------------------------------------------ master produk
+
+export const PRODUCT_COLS = "id,brand,nama,kode,sediaan,gramasi,kemasan,alias,catatan,aktif,updated_by,updated_at";
+
+export async function fetchProducts(db: SupabaseClient, brand?: string): Promise<Row[]> {
+  let q = db.from("products").select(PRODUCT_COLS).order("brand").order("nama");
+  if (brand) q = q.eq("brand", brand);
+  return check(await q) as Row[];
+}
+
+/**
+ * Cocokkan nama produk dengan master produk satu brand, lewat nama resmi atau alias
+ * (huruf besar/kecil & spasi diabaikan). Sama dengan src/lib/products.ts.
+ */
+export function findProduct(products: Row[], brand: string, nama: unknown): { product: Row; lewatAlias: boolean } | null {
+  const key = norm(nama == null ? "" : String(nama));
+  if (!key) return null;
+  const list = products.filter((p) => p.brand === brand);
+  const byName = list.find((p) => norm(p.nama) === key);
+  if (byName) return { product: byName, lewatAlias: false };
+  const byAlias = list.find((p) => (Array.isArray(p.alias) ? p.alias : []).some((a: unknown) => norm(String(a ?? "")) === key));
+  return byAlias ? { product: byAlias, lewatAlias: true } : null;
+}
+
+/** Gramasi dibandingkan tanpa beda spasi/huruf: "180 g" = "180G". */
+export const sameGramasi = (a: unknown, b: unknown) =>
+  norm(a == null ? "" : String(a)).replace(/\s+/g, "") === norm(b == null ? "" : String(b)).replace(/\s+/g, "");
+
+export const productView = (p: Row): Json => ({
+  id: p.id,
+  brand: p.brand,
+  nama: p.nama,
+  kode: p.kode ?? null,
+  sediaan: p.sediaan ?? null,
+  gramasi: p.gramasi ?? null,
+  kemasan: p.kemasan ?? null,
+  alias: Array.isArray(p.alias) ? p.alias : [],
+  catatan: p.catatan ?? null,
+  aktif: p.aktif !== false,
+  diubah_oleh: p.updated_by ?? null,
+  diubah_pada: p.updated_at ?? null,
+});
+
+/** Daftar master produk. aktif: true (bawaan) = hanya aktif, false = hanya nonaktif, 'semua' = keduanya. */
+export async function listProducts(db: SupabaseClient, f: { brand?: unknown; query?: unknown; aktif?: unknown } = {}): Promise<Json> {
+  const brand = optionalBrand(f.brand);
+  const a = f.aktif;
+  let aktif: boolean | "semua";
+  if (a === undefined || a === null || a === "") aktif = true;
+  else if (typeof a === "boolean") aktif = a;
+  else if (norm(String(a)) === "SEMUA") aktif = "semua";
+  else throw new InputError("'aktif' harus true (bawaan), false, atau 'semua'.");
+  let rows = await fetchProducts(db, brand);
+  if (aktif !== "semua") rows = rows.filter((p) => (p.aktif !== false) === aktif);
+  const q = norm(f.query == null ? "" : String(f.query));
+  if (q) {
+    rows = rows.filter((p) => [p.nama, p.kode, ...(Array.isArray(p.alias) ? p.alias : [])].some((v) => norm(v == null ? "" : String(v)).includes(q)));
+  }
+  return { total: rows.length, filter_aktif: aktif, produk: rows.map(productView) };
+}
+
+// ------------------------------------------------------------ riwayat perubahan
+
+const AUDIT_COLS = "id,table_name,record_id,project_id,action,changes,changed_by,source,at";
+const AKSI: Record<string, string> = { INSERT: "TAMBAH", UPDATE: "UBAH", DELETE: "HAPUS" };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** "2026-12-08T01:34:00Z" → "08/12/2026 08:34" (WIB). */
+export function formatWib(ts: unknown): string | null {
+  const d = new Date(String(ts ?? ""));
+  if (isNaN(d.getTime())) return null;
+  const w = new Date(d.getTime() + 7 * 3600_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(w.getUTCDate())}/${p(w.getUTCMonth() + 1)}/${w.getUTCFullYear()} ${p(w.getUTCHours())}:${p(w.getUTCMinutes())}`;
+}
+
+/** Nilai riwayat agar mudah dibaca: kosong, daftar dipisah koma, ya/tidak. */
+function readableValue(v: unknown): string {
+  if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return "kosong";
+  if (Array.isArray(v)) return v.length ? v.map((x) => readableValue(x)).join(", ") : "kosong";
+  if (typeof v === "boolean") return v ? "ya" : "tidak";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+/** Satu baris audit_log → bentuk yang mudah dibaca (perubahan per kolom lama → baru). */
+export function formatHistoryEntry(e: Row, recordLabel?: string | null): Json {
+  const changes: Record<string, unknown> = e.changes && typeof e.changes === "object" && !Array.isArray(e.changes) ? e.changes : {};
+  const perubahan = Object.entries(changes).map(([kolom, pair]) => {
+    const [lama, baru] = Array.isArray(pair) ? pair : [null, pair];
+    return { kolom, lama: lama ?? null, baru: baru ?? null };
+  });
+  const ringkasan = e.action === "DELETE"
+    ? "Dihapus (salinan ada di arsip; bisa dipulihkan dari menu Arsip di aplikasi)."
+    : e.action === "INSERT"
+      ? `Dibuat: ${perubahan.map((p) => `${p.kolom}: ${readableValue(p.baru)}`).join("; ")}`
+      : perubahan.map((p) => `${p.kolom}: ${readableValue(p.lama)} → ${readableValue(p.baru)}`).join("; ");
+  return {
+    id: e.id,
+    waktu: e.at,
+    waktu_wib: formatWib(e.at),
+    aksi: AKSI[e.action] ?? e.action,
+    tabel: e.table_name,
+    record_id: e.record_id ?? null,
+    ...(recordLabel ? { record: recordLabel } : {}),
+    oleh: e.changed_by ?? null,
+    sumber: e.source ?? null,
+    perubahan,
+    ringkasan,
+  };
+}
+
+const recordLabelOf = (table: string, d: Row | undefined): string | null => {
+  if (!d) return null;
+  if (table === "items") return [d.nama_produk, d.no_batch].filter(Boolean).join(" · ") || null;
+  if (table === "projects") return projectLabel(d);
+  if (table === "products") return d.brand ? `${d.brand} — ${d.nama}` : d.nama ?? null;
+  return null;
+};
+
+/** Label item (aktif atau dari arsip) untuk daftar riwayat satu project. */
+async function itemLabels(db: SupabaseClient, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const live = check(await db.from("items").select("id,nama_produk,no_batch").in("id", chunk)) as Row[];
+    for (const r of live) out.set(r.id, recordLabelOf("items", r)!);
+    const missing = chunk.filter((id) => !out.has(id));
+    if (missing.length) {
+      const gone = check(await db.from("deleted_records").select("record_id,data").eq("table_name", "items").in("record_id", missing)) as Row[];
+      for (const r of gone) if (!out.has(r.record_id)) out.set(r.record_id, `${recordLabelOf("items", r.data) ?? "item"} (terhapus)`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Riwayat perubahan (tabel audit_log, diisi trigger database): satu item (item_id)
+ * atau satu project beserta itemnya (project). Terbaru dulu.
+ */
+export async function getRecordHistory(
+  db: SupabaseClient,
+  f: { item_id?: unknown; project?: unknown; brand?: unknown; limit?: unknown },
+  maxLimit = 300,
+): Promise<Json> {
+  const itemId = String(f.item_id ?? "").trim();
+  const projectRef = String(f.project ?? "").trim();
+  if (!itemId === !projectRef) throw new InputError("Isi salah satu: 'item_id' (riwayat satu item) atau 'project' (riwayat project beserta itemnya).");
+  const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), maxLimit);
+  const q = db.from("audit_log").select(AUDIT_COLS).order("at", { ascending: false }).order("id", { ascending: false }).limit(limit);
+
+  if (itemId) {
+    if (!UUID_RE.test(itemId)) throw new InputError(`'item_id' = '${itemId}' bukan id yang valid. Cari id item lewat search_items / global_search.`);
+    const entries = check(await q.eq("record_id", itemId)) as Row[];
+    const item = check(await db.from("items").select("id,project_id,brand,nama_produk,no_batch").eq("id", itemId).maybeSingle()) as Row | null;
+    let label = recordLabelOf("items", item ?? undefined);
+    let projectText: string | null = null;
+    if (item) {
+      const p = check(await db.from("projects").select("id,brand,nama").eq("id", item.project_id).maybeSingle()) as Row | null;
+      projectText = p ? projectLabel(p) : null;
+    } else {
+      const gone = check(await db.from("deleted_records").select("data,project_nama").eq("record_id", itemId).limit(1)) as Row[];
+      if (gone[0]) {
+        label = `${recordLabelOf("items", gone[0].data) ?? "item"} (terhapus)`;
+        projectText = gone[0].project_nama ?? null;
+      }
+    }
+    if (!item && entries.length === 0 && !label) throw new InputError(`Item dengan id '${itemId}' tidak ditemukan dan tidak punya riwayat.`, 404);
+    return {
+      item: { id: itemId, label, project: projectText, masih_ada: !!item },
+      limit,
+      ditampilkan: entries.length,
+      riwayat: entries.map((e) => formatHistoryEntry(e, label)),
+    };
+  }
+
+  let projectId: string;
+  let projectText: string;
+  try {
+    const p = await resolveProject(db, projectRef, f.brand);
+    projectId = p.id;
+    projectText = projectLabel(p);
+  } catch (e) {
+    // project yang sudah dihapus masih bisa dilihat riwayatnya lewat id
+    if (!(e instanceof InputError) || !UUID_RE.test(projectRef)) throw e;
+    projectId = projectRef;
+    projectText = `${projectRef} (tidak ada lagi)`;
+  }
+  const entries = check(await q.eq("project_id", projectId)) as Row[];
+  const ids = [...new Set(entries.filter((e) => e.table_name === "items" && e.record_id).map((e) => String(e.record_id)))];
+  const labels = await itemLabels(db, ids);
+  return {
+    project: projectText,
+    project_id: projectId,
+    limit,
+    ditampilkan: entries.length,
+    riwayat: entries.map((e) => formatHistoryEntry(e, e.table_name === "items" ? labels.get(e.record_id) ?? null : e.table_name === "projects" ? projectText : null)),
+  };
 }
 
 // ------------------------------------------------------------ pencarian global

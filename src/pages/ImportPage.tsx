@@ -1,12 +1,53 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { createProject, fetchItems, fetchProjects, fetchSamples, insertItems, insertSamples } from '../lib/data';
-import { itemKey, readWorkbookFile, sampleKey, type ItemRow, type ParsedWorkbook, type SampleRow } from '../lib/excelImport';
+import { createProject, fetchItems, fetchProjects, insertItems, updateItems } from '../lib/data';
+import { itemKey, readWorkbookFile, type ItemRow, type ParsedWorkbook } from '../lib/excelImport';
+import { SAMPLE_MATCH_INFO, matchMissingSamples, sampleMarkPlan, type SampleCandidate, type SampleMatch } from '../lib/pasteImport';
 import { batchDateLabel, langkahBerikutnya, norm } from '../lib/rules';
 import { batchKey, projectLabel } from '../lib/project';
 import type { Brand, Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
+import { PasteImport } from '../components/PasteImport';
 import { Badge, Button, EmptyState, ErrorBox, Spinner, errMsg, useToast } from '../components/ui';
+
+type Mode = 'csv' | 'excel';
+
+const MODES: { key: Mode; label: string; subtitle: string }[] = [
+  { key: 'csv', label: 'CSV / tempel data', subtitle: 'Unggah .csv atau tempel dari spreadsheet ke satu project. Data dinormalkan dan dicek ke seluruh database sebelum disimpan dalam satu transaksi.' },
+  { key: 'excel', label: 'Excel lama', subtitle: 'Unggah file .xlsx dari Google Sheet lama. Data diperiksa dulu sebelum disimpan.' },
+];
+
+export function ImportPage() {
+  const [mode, setMode] = useState<Mode>('csv');
+  return (
+    <>
+      <PageHeader title="Impor data" subtitle={MODES.find((m) => m.key === mode)?.subtitle} />
+      <div role="tablist" aria-label="Jenis impor" className="mb-5 inline-flex rounded-lg bg-slate-100 p-1">
+        {MODES.map((m) => (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={mode === m.key}
+            onClick={() => setMode(m.key)}
+            className={`h-9 rounded-md px-4 text-sm font-semibold transition-colors ${mode === m.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {/* keduanya tetap terpasang agar isian tidak hilang saat berpindah tab */}
+      <div hidden={mode !== 'csv'}>
+        <PasteImport />
+      </div>
+      <div hidden={mode !== 'excel'}>
+        <ExcelImport />
+      </div>
+    </>
+  );
+}
+
+// ============================================================ Excel lama
 
 type RowStatus = 'baru' | 'ada-di-db' | 'ada-di-proyek-lain' | 'ganda-di-file';
 
@@ -23,7 +64,8 @@ interface PreviewProject {
 
 interface Preview {
   projects: PreviewProject[];
-  samples: { row: SampleRow; status: RowStatus }[];
+  /** baris sheet SAMPLE_YANG_BELUM_ADA dicocokkan ke item (tidak disimpan ke tabel lama) */
+  samples: SampleMatch[];
   sampleWarnings: string[];
   ignoredSheets: string[];
 }
@@ -35,8 +77,10 @@ const STATUS_LABEL: Record<RowStatus, { text: string; tone: 'green' | 'gray' | '
   'ganda-di-file': { text: 'GANDA DI FILE — DILEWATI', tone: 'yellow' },
 };
 
+const SAMPLES_KEY = '__samples';
+
 async function buildPreview(parsed: ParsedWorkbook): Promise<Preview> {
-  const [projects, items, samples] = await Promise.all([fetchProjects(), fetchItems(), fetchSamples()]);
+  const [projects, items] = await Promise.all([fetchProjects(), fetchItems()]);
   const projById = new Map(projects.map((p) => [p.id, p]));
   // nama project unik per brand
   const projKey = (brand: string, nama: string) => `${brand}|${norm(nama)}`;
@@ -78,21 +122,23 @@ async function buildPreview(parsed: ParsedWorkbook): Promise<Preview> {
     };
   });
 
-  const sampleDb = new Set(samples.map((s) => sampleKey(s.brand, s.nama_produk, s.no_batch)));
-  const sampleSeen = new Set<string>();
-  const outSamples = parsed.samples.map((row) => {
-    const key = sampleKey(row.brand, row.nama_produk, row.no_batch);
-    let status: RowStatus = 'baru';
-    if (sampleDb.has(key)) status = 'ada-di-db';
-    else if (sampleSeen.has(key)) status = 'ganda-di-file';
-    sampleSeen.add(key);
-    return { row, status };
-  });
+  // "Sampel Belum Ada" kini = item dengan sampel pertinggal TIDAK ADA / BELUM DICEK:
+  // cocokkan baris sheet ke item database + item baru dari file ini (brand + no batch).
+  const candidates: SampleCandidate[] = [
+    ...items.map((i) => ({ id: i.id, brand: i.brand, nama_produk: i.nama_produk, no_batch: i.no_batch, location: projectLabel(projById.get(i.project_id)) || 'project lain', sampel_pertinggal: i.sampel_pertinggal })),
+    ...outProjects.flatMap((p) =>
+      p.rows
+        .filter((r) => r.status === 'baru')
+        .map((r) => ({ id: null, brand: r.row.brand, nama_produk: r.row.nama_produk, no_batch: r.row.no_batch, location: `${projectLabel(p)} (baru dari file ini)`, sampel_pertinggal: r.row.sampel_pertinggal })),
+    ),
+  ];
 
-  return { projects: outProjects, samples: outSamples, sampleWarnings: parsed.sampleWarnings, ignoredSheets: parsed.ignoredSheets };
+  return { projects: outProjects, samples: matchMissingSamples(parsed.samples, candidates), sampleWarnings: parsed.sampleWarnings, ignoredSheets: parsed.ignoredSheets };
 }
 
-export function ImportPage() {
+const freshKey = (r: ItemRow) => `${r.brand}|${batchKey(r.no_batch)}`;
+
+function ExcelImport() {
   const toast = useToast();
   const [fileName, setFileName] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -100,6 +146,7 @@ export function ImportPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [marked, setMarked] = useState<Set<string>>(new Set());
   const [result, setResult] = useState<string | null>(null);
 
   const onFile = async (file: File | undefined) => {
@@ -111,7 +158,9 @@ export function ImportPage() {
     setSkip(new Set());
     setLoading(true);
     try {
-      setPreview(await buildPreview(await readWorkbookFile(file)));
+      const p = await buildPreview(await readWorkbookFile(file));
+      setPreview(p);
+      setMarked(new Set(p.samples.filter((s) => s.status === 'tandai').map((s) => s.key)));
     } catch (e) {
       setError(`File tidak bisa dibaca: ${errMsg(e)}`);
     } finally {
@@ -119,18 +168,27 @@ export function ImportPage() {
     }
   };
 
-  const newItems = preview?.projects.filter((p) => !skip.has(p.key)).reduce((n, p) => n + p.rows.filter((r) => r.status === 'baru').length, 0) ?? 0;
-  const newSamples = skip.has('__samples') ? 0 : (preview?.samples.filter((s) => s.status === 'baru').length ?? 0);
+  const plan = preview && !skip.has(SAMPLES_KEY) ? sampleMarkPlan(preview.samples, marked) : { updateIds: [], newKeys: new Set<string>() };
+  const includedFresh = preview?.projects.filter((p) => !skip.has(p.key)).flatMap((p) => p.rows.filter((r) => r.status === 'baru').map((r) => r.row)) ?? [];
+  const newItems = includedFresh.length;
+  const marks = plan.updateIds.length + includedFresh.filter((r) => plan.newKeys.has(freshKey(r))).length;
 
   const save = async () => {
     if (!preview) return;
     setSaving(true);
     let projCount = 0;
     let itemCount = 0;
+    let markCount = 0;
     try {
       for (const p of preview.projects) {
         if (skip.has(p.key)) continue;
-        const fresh = p.rows.filter((r) => r.status === 'baru').map((r) => r.row);
+        const fresh = p.rows
+          .filter((r) => r.status === 'baru')
+          .map((r) => {
+            if (!plan.newKeys.has(freshKey(r.row))) return r.row;
+            markCount++;
+            return { ...r.row, sampel_pertinggal: 'TIDAK ADA' as const };
+          });
         if (!fresh.length && p.existing) continue;
         let project = p.existing;
         if (!project) {
@@ -146,9 +204,9 @@ export function ImportPage() {
         const pid = project.id;
         itemCount += (await insertItems(fresh.map((r) => ({ ...r, project_id: pid })))).length;
       }
-      const samples = skip.has('__samples') ? [] : preview.samples.filter((s) => s.status === 'baru').map((s) => s.row);
-      const sampleCount = (await insertSamples(samples)).length;
-      const msg = `Tersimpan: ${projCount} project baru, ${itemCount} item, ${sampleCount} sampel belum ada.`;
+      // satu perintah UPDATE untuk semua item yang ditandai
+      markCount += (await updateItems(plan.updateIds, { sampel_pertinggal: 'TIDAK ADA' })).length;
+      const msg = `Tersimpan: ${projCount} project baru, ${itemCount} item, ${markCount} item ditandai sampel pertinggal TIDAK ADA.`;
       setResult(msg);
       setPreview(null);
       toast(msg);
@@ -159,8 +217,8 @@ export function ImportPage() {
     }
   };
 
-  const toggleSkip = (key: string) =>
-    setSkip((s) => {
+  const toggle = (setter: typeof setSkip, key: string) =>
+    setter((s) => {
       const n = new Set(s);
       if (n.has(key)) n.delete(key);
       else n.add(key);
@@ -169,13 +227,12 @@ export function ImportPage() {
 
   return (
     <>
-      <PageHeader title="Impor dari Excel" subtitle="Unggah file .xlsx dari Google Sheet lama. Data diperiksa dulu sebelum disimpan." />
-
       <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white px-6 py-10 text-center transition hover:border-sky-400 hover:bg-sky-50/40">
         <span className="text-sm font-semibold text-slate-800">{fileName || 'Pilih file .xlsx'}</span>
         <span className="mt-1 max-w-lg text-xs text-slate-500">
-          Sheet <b>PROJECT_SISIPAN_x</b> menjadi project per brand (blok EPI → <b>EPI — SISIPAN x</b>, blok AZH → <b>AZH — SISIPAN x</b>), sheet{' '}
-          <b>SAMPLE_YANG_BELUM_ADA</b> menjadi daftar sampel. Batch yang sudah ada (brand + no batch, di project mana pun) otomatis dilewati.
+          Sheet <b>PROJECT_SISIPAN_x</b> menjadi project per brand (blok EPI → <b>EPI — SISIPAN x</b>, blok AZH → <b>AZH — SISIPAN x</b>). Sheet <b>SAMPLE_YANG_BELUM_ADA</b> dipakai
+          untuk menandai sampel pertinggal <b>TIDAK ADA</b> pada item dengan brand + no batch yang sama. Batch yang sudah ada (brand + no batch, di project mana pun) otomatis
+          dilewati.
         </span>
         <input type="file" accept=".xlsx,.xls" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
       </label>
@@ -199,69 +256,82 @@ export function ImportPage() {
             )}
             {preview.ignoredSheets.length > 0 && <p className="text-xs text-slate-500">Sheet diabaikan: {preview.ignoredSheets.join(', ')}</p>}
 
-            {preview.projects.map((p) => (
-              <PreviewSection
-                key={p.key}
-                title={projectLabel(p)}
-                subtitle={
-                  <>
-                    Sheet {p.sheet} · {p.existing ? 'project sudah ada, item baru akan ditambahkan' : 'project baru'}
-                    {p.meta.link_folder_desain && ` · folder: ${p.meta.link_folder_desain}`}
-                  </>
-                }
-                included={!skip.has(p.key)}
-                onToggle={() => toggleSkip(p.key)}
-                warnings={p.warnings}
-                counts={countStatus(p.rows)}
-              >
-                <table className="w-full min-w-[820px] text-xs">
-                  <thead className="bg-slate-50 text-left text-[11px] text-slate-600">
-                    <tr>
-                      {['Status', 'Brand', 'Nama Produk', 'Gramasi', 'No Batch', 'Tgl Batch', 'Tgl CPB', 'Sediaan', 'Kebutuhan', 'Langkah'].map((h) => (
-                        <th key={h} className="px-2 py-1.5 font-semibold">
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {p.rows.map(({ row, status, note }, i) => (
-                      <tr key={i} className={`border-t border-slate-100 ${status !== 'baru' ? 'text-slate-400' : ''}`}>
-                        <td className="px-2 py-1">
-                          <Badge value={STATUS_LABEL[status].text} tone={STATUS_LABEL[status].tone} />
-                          {note && <div className="mt-0.5 text-[11px] text-amber-800">{note}</div>}
-                        </td>
-                        <td className="px-2 py-1 font-bold">{row.brand}</td>
-                        <td className="px-2 py-1 font-semibold">{row.nama_produk}</td>
-                        <td className="px-2 py-1">{row.gramasi}</td>
-                        <td className="px-2 py-1">{row.no_batch}</td>
-                        <td className="px-2 py-1 tabular-nums">{batchDateLabel(row.no_batch) || <span className="text-rose-500">?</span>}</td>
-                        <td className="px-2 py-1 tabular-nums">{row.tanggal_cpb ? row.tanggal_cpb.split('-').reverse().join('/') : ''}</td>
-                        <td className="px-2 py-1">{row.sediaan}</td>
-                        <td className="px-2 py-1">{row.kebutuhan}</td>
-                        <td className="px-2 py-1">
-                          <Badge value={langkahBerikutnya(row)} />
-                        </td>
+            {preview.projects.map((p) => {
+              const counts = countStatus(p.rows);
+              return (
+                <PreviewSection
+                  key={p.key}
+                  title={projectLabel(p)}
+                  subtitle={
+                    <>
+                      Sheet {p.sheet} · {p.existing ? 'project sudah ada, item baru akan ditambahkan' : 'project baru'}
+                      {p.meta.link_folder_desain && ` · folder: ${p.meta.link_folder_desain}`}
+                    </>
+                  }
+                  included={!skip.has(p.key)}
+                  onToggle={() => toggle(setSkip, p.key)}
+                  warnings={p.warnings}
+                  badges={
+                    <>
+                      <Badge value={`${counts.baru} baru`} tone="green" />
+                      {counts.db > 0 && <Badge value={`${counts.db} sudah ada`} tone="gray" />}
+                      {counts.lain > 0 && <Badge value={`${counts.lain} ada di project lain`} tone="yellow" />}
+                      {counts.file > 0 && <Badge value={`${counts.file} ganda`} tone="yellow" />}
+                    </>
+                  }
+                >
+                  <table className="w-full min-w-[820px] text-xs">
+                    <thead className="bg-slate-50 text-left text-[11px] text-slate-600">
+                      <tr>
+                        {['Status', 'Brand', 'Nama Produk', 'Gramasi', 'No Batch', 'Tgl Batch', 'Tgl CPB', 'Sediaan', 'Kebutuhan', 'Langkah'].map((h) => (
+                          <th key={h} className="px-2 py-1.5 font-semibold">
+                            {h}
+                          </th>
+                        ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </PreviewSection>
-            ))}
+                    </thead>
+                    <tbody>
+                      {p.rows.map(({ row, status, note }, i) => (
+                        <tr key={i} className={`border-t border-slate-100 ${status !== 'baru' ? 'text-slate-400' : ''}`}>
+                          <td className="px-2 py-1">
+                            <Badge value={STATUS_LABEL[status].text} tone={STATUS_LABEL[status].tone} />
+                            {note && <div className="mt-0.5 text-[11px] text-amber-800">{note}</div>}
+                          </td>
+                          <td className="px-2 py-1 font-bold">{row.brand}</td>
+                          <td className="px-2 py-1 font-semibold">{row.nama_produk}</td>
+                          <td className="px-2 py-1">{row.gramasi}</td>
+                          <td className="px-2 py-1">{row.no_batch}</td>
+                          <td className="px-2 py-1 tabular-nums">{batchDateLabel(row.no_batch) || <span className="text-rose-500">?</span>}</td>
+                          <td className="px-2 py-1 tabular-nums">{row.tanggal_cpb ? row.tanggal_cpb.split('-').reverse().join('/') : ''}</td>
+                          <td className="px-2 py-1">{row.sediaan}</td>
+                          <td className="px-2 py-1">{row.kebutuhan}</td>
+                          <td className="px-2 py-1">
+                            <Badge value={langkahBerikutnya(row)} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PreviewSection>
+              );
+            })}
 
             {preview.samples.length > 0 && (
               <PreviewSection
-                title="Sampel yang belum ada"
-                subtitle="Sheet SAMPLE_YANG_BELUM_ADA"
-                included={!skip.has('__samples')}
-                onToggle={() => toggleSkip('__samples')}
+                title="Sampel yang belum ada → tandai di item"
+                subtitle="Sheet SAMPLE_YANG_BELUM_ADA · tidak lagi disimpan sebagai daftar terpisah; item yang cocok ditandai sampel pertinggal TIDAK ADA"
+                included={!skip.has(SAMPLES_KEY)}
+                onToggle={() => toggle(setSkip, SAMPLES_KEY)}
                 warnings={preview.sampleWarnings}
-                counts={countStatus(preview.samples)}
+                badges={(Object.keys(SAMPLE_MATCH_INFO) as SampleMatch['status'][]).map((st) => {
+                  const n = preview.samples.filter((s) => s.status === st).length;
+                  return n > 0 ? <Badge key={st} value={`${n} ${SAMPLE_MATCH_INFO[st].label.toLowerCase()}`} tone={SAMPLE_MATCH_INFO[st].tone} /> : null;
+                })}
               >
-                <table className="w-full min-w-[640px] text-xs">
+                <table className="w-full min-w-[720px] text-xs">
                   <thead className="bg-slate-50 text-left text-[11px] text-slate-600">
                     <tr>
-                      {['Status', 'Brand', 'Nama Produk', 'Gramasi', 'No Batch', 'Sediaan', 'Selesai'].map((h) => (
+                      {['Tandai', 'Status', 'Brand', 'Nama Produk', 'No Batch', 'Item yang cocok'].map((h) => (
                         <th key={h} className="px-2 py-1.5 font-semibold">
                           {h}
                         </th>
@@ -269,17 +339,34 @@ export function ImportPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {preview.samples.map(({ row, status }, i) => (
-                      <tr key={i} className={`border-t border-slate-100 ${status !== 'baru' ? 'text-slate-400' : ''}`}>
+                    {preview.samples.map((s) => (
+                      <tr key={s.key} className={`border-t border-slate-100 align-top ${s.status !== 'tandai' ? 'text-slate-400' : ''}`}>
                         <td className="px-2 py-1">
-                          <Badge value={STATUS_LABEL[status].text} tone={STATUS_LABEL[status].tone} />
+                          {s.status === 'tandai' && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Tandai TIDAK ADA: ${s.nama_produk} ${s.no_batch ?? ''}`}
+                              className="h-4 w-4 rounded border-slate-300"
+                              checked={marked.has(s.key)}
+                              onChange={() => toggle(setMarked, s.key)}
+                            />
+                          )}
                         </td>
-                        <td className="px-2 py-1 font-bold">{row.brand}</td>
-                        <td className="px-2 py-1 font-semibold">{row.nama_produk}</td>
-                        <td className="px-2 py-1">{row.gramasi}</td>
-                        <td className="px-2 py-1">{row.no_batch}</td>
-                        <td className="px-2 py-1">{row.sediaan}</td>
-                        <td className="px-2 py-1">{row.selesai}</td>
+                        <td className="px-2 py-1">
+                          <Badge value={SAMPLE_MATCH_INFO[s.status].label} tone={SAMPLE_MATCH_INFO[s.status].tone} />
+                        </td>
+                        <td className="px-2 py-1 font-bold">{s.brand}</td>
+                        <td className="px-2 py-1 font-semibold">{s.nama_produk}</td>
+                        <td className="px-2 py-1">{s.no_batch}</td>
+                        <td className="px-2 py-1">
+                          {s.matches.length === 0
+                            ? '—'
+                            : s.matches.map((m, i) => (
+                                <div key={i}>
+                                  {m.nama_produk} di {m.location} <span className="text-slate-500">({m.sampel_pertinggal ?? 'kosong'})</span>
+                                </div>
+                              ))}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -290,13 +377,13 @@ export function ImportPage() {
             {(preview.projects.length > 0 || preview.samples.length > 0) && (
               <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900 px-4 py-3 text-sm text-white shadow-2xl">
                 <span>
-                  Akan disimpan: <b>{newItems}</b> item baru dan <b>{newSamples}</b> sampel baru.
+                  Akan disimpan: <b>{newItems}</b> item baru, <b>{marks}</b> item ditandai sampel pertinggal TIDAK ADA.
                 </span>
                 <div className="flex gap-2">
                   <Button variant="ghost" className="!text-slate-300 hover:!bg-slate-800" onClick={() => setPreview(null)}>
                     Batal
                   </Button>
-                  <Button variant="primary" className="!bg-sky-500 hover:!bg-sky-400" disabled={saving || newItems + newSamples === 0} onClick={save}>
+                  <Button variant="primary" className="!bg-sky-500 hover:!bg-sky-400" disabled={saving || newItems + marks === 0} onClick={save}>
                     {saving ? 'Menyimpan…' : 'Simpan ke database'}
                   </Button>
                 </div>
@@ -324,16 +411,16 @@ function PreviewSection({
   included,
   onToggle,
   warnings,
-  counts,
+  badges,
   children,
 }: {
   title: string;
-  subtitle: React.ReactNode;
+  subtitle: ReactNode;
   included: boolean;
   onToggle: () => void;
   warnings: string[];
-  counts: ReturnType<typeof countStatus>;
-  children: React.ReactNode;
+  badges: ReactNode;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -344,12 +431,7 @@ function PreviewSection({
           <h2 className="font-bold text-slate-900">{title}</h2>
           <p className="truncate text-xs text-slate-500">{subtitle}</p>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Badge value={`${counts.baru} baru`} tone="green" />
-          {counts.db > 0 && <Badge value={`${counts.db} sudah ada`} tone="gray" />}
-          {counts.lain > 0 && <Badge value={`${counts.lain} ada di project lain`} tone="yellow" />}
-          {counts.file > 0 && <Badge value={`${counts.file} ganda`} tone="yellow" />}
-        </div>
+        <div className="flex flex-wrap gap-1.5">{badges}</div>
         <Button size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
           {open ? 'Tutup' : 'Lihat baris'}
         </Button>

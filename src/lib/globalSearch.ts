@@ -17,11 +17,16 @@ export interface DeletedRecord {
   id: string;
   table_name: string;
   record_id: string | null;
+  project_id?: string | null;
+  /** label project saat dihapus, mis. "AZH — SISIPAN 14" (arsip lama: nama saja) */
   project_nama: string | null;
   data: Record<string, unknown>;
   deleted_by: string;
   deleted_via: string;
   deleted_at: string;
+  alasan?: string | null;
+  restored_at?: string | null;
+  restored_by?: string | null;
 }
 
 export type ResultKind = 'item' | 'project' | 'sampel' | 'terhapus';

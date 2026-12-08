@@ -316,7 +316,7 @@ Warna status konsisten (selalu disertai teks):
 6. Status sampel pertinggal: Belum dicek / Ada / Tidak ada / Tidak berlaku.
 7. Pratinjau wajib sebelum perubahan massal.
 
-### Tahap 2 — konsolidasi data
+### Tahap 2 — konsolidasi data (selesai 08/12/2026)
 
 8. Data proyek sebagai sumber utama.
 9. "Sampel Belum Ada" menjadi tampilan otomatis.
@@ -343,6 +343,10 @@ Warna status konsisten (selalu disertai teks):
   cek duplikat brand + no batch lintas project, kolom Tanggal CPB, status sampel pertinggal, dan pratinjau wajib
   untuk ubah/hapus massal, kelompokkan otomatis, serta tambah/ubah massal lewat MCP.
   Project yang ada sudah satu brand (SISIPAN 13 = EPI, SISIPAN 14 = AZH), jadi tidak ada item yang dipindah.
+- Tahap 2 lengkap: "Sampel Belum Ada" menjadi tampilan dari item (tabel `sample_missing` tidak dipakai lagi), master produk
+  per brand dengan alias (isi otomatis + peringatan gramasi), riwayat perubahan otomatis (`audit_log`), soft delete dengan
+  alasan + menu Arsip untuk memulihkan, serta impor CSV/data tempel dengan pemetaan kolom, normalisasi, perbandingan
+  data web vs kiriman, dan penyimpanan satu transaksi.
 
 ## Rekomendasi akhir
 

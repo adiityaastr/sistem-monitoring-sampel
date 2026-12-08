@@ -13,15 +13,21 @@ import { autoGroupKoding, compareKelompok, kelompokLabel, kelompokNumber } from 
 import {
   check,
   fetchAllItems,
+  fetchProducts,
   fetchProjectsList,
+  findProduct,
   InputError,
   ITEM_COLS,
   itemView,
   type Json,
+  PESAN_SAMPEL_LAMA,
+  PRODUCT_COLS,
+  productView,
   projectLabel,
   resolveProject,
   type Row,
   SAMPEL_PERTINGGAL,
+  sameGramasi,
 } from "./monitoring.ts";
 
 export const MAX_BATCH = 100;
@@ -100,17 +106,6 @@ const ITEM_ALIASES: Record<string, string> = {
   tgl_terima_dari_koding: "tanggal_terima_koding",
   tgl_serah_ke_produksi: "tanggal_diserahkan",
   tgl_terima_dari_produksi: "tanggal_terima_produksi",
-};
-
-export const SAMPLE_FIELDS: Record<string, Kind & { desc: string }> = {
-  brand: { kind: "brand", desc: "EPI atau AZH." },
-  nama_produk: { kind: "text", upper: true, required: true, desc: "Nama produk." },
-  gramasi: { kind: "text", desc: "Gramasi." },
-  no_batch: { kind: "text", upper: true, desc: "No batch." },
-  sediaan: { kind: "option", kategori: "sediaan", desc: "Sediaan." },
-  cek_kemasan: { kind: "option", kategori: "status", desc: "Cek kemasan." },
-  kemasan: { kind: "option", kategori: "kemasan", desc: "Kemasan." },
-  selesai: { kind: "option", kategori: "status", desc: "Selesai?" },
 };
 
 export const PROJECT_FIELDS: Record<string, Kind & { desc: string }> = {
@@ -303,16 +298,60 @@ async function fetchBrandBatches(db: SupabaseClient, brand: string): Promise<Row
   }
 }
 
+const blankValue = (v: unknown) => v === undefined || v === null || String(v).trim() === "";
+
+/**
+ * Lengkapi isian item dari master produk brand itu: alias → nama resmi, sediaan &
+ * gramasi yang kosong diisi standar master. notes(patch) = peringatan informasi
+ * (gramasi beda dari master, produk belum ada di master); tidak memblokir.
+ */
+function applyMaster(raw: Json, products: Row[], brand: string, options: Options): { input: Json; notes: (patch: Record<string, string | null>) => string[] } {
+  const input: Json = { ...raw };
+  const notes: string[] = [];
+  const hit = findProduct(products, brand, input.nama_produk);
+  const product = hit?.product;
+  const diisi: string[] = [];
+  if (hit && product) {
+    if (hit.lewatAlias) {
+      notes.push(`Nama '${norm(String(input.nama_produk))}' adalah alias di master produk; diganti nama resmi '${product.nama}'.`);
+      input.nama_produk = product.nama;
+    }
+    if (blankValue(input.sediaan) && product.sediaan && options.sediaan.includes(norm(product.sediaan))) {
+      input.sediaan = product.sediaan;
+      diisi.push(`sediaan ${norm(product.sediaan)}`);
+    }
+    if (blankValue(input.gramasi) && product.gramasi) {
+      input.gramasi = product.gramasi;
+      diisi.push(`gramasi ${product.gramasi}`);
+    }
+    if (product.aktif === false) notes.push(`Produk ${product.nama} berstatus nonaktif di master produk.`);
+  }
+  const gramasiDariMaster = diisi.some((d) => d.startsWith("gramasi"));
+  return {
+    input,
+    notes: (patch) => {
+      const out = [...notes];
+      if (diisi.length) out.push(`${diisi.join(" & ")} diisi dari master produk ${product!.nama}.`);
+      if (product?.gramasi && patch.gramasi && !gramasiDariMaster && !sameGramasi(product.gramasi, patch.gramasi)) {
+        out.push(`Gramasi ${patch.gramasi} berbeda dari standar master ${product.nama}: ${product.gramasi}.`);
+      }
+      if (!hit && patch.nama_produk) out.push(`Produk '${patch.nama_produk}' belum ada di master produk ${brand}; tambahkan lewat upsert_products bila perlu.`);
+      return out;
+    },
+  };
+}
+
 export async function addItems(db: SupabaseClient, email: string, args: Json): Promise<Json> {
   const p = await resolveProject(db, args.project, args.brand);
   const label = projectLabel(p);
   const list = asArray(args.items, "items");
   const izinkanLintas = args.izinkan_duplikat_lintas_proyek === true;
   const options = await loadOptions(db);
-  const [projectItems, brandItems, projects] = await Promise.all([
+  const [projectItems, brandItems, projects, products] = await Promise.all([
     fetchAllItems(db, p.id),
     fetchBrandBatches(db, p.brand),
     fetchProjectsList(db),
+    fetchProducts(db, p.brand),
   ]);
   const labels = new Map(projects.map((x) => [x.id, projectLabel(x)]));
   // brand + no batch (dinormalkan) → item yang sudah ada di project mana pun
@@ -337,9 +376,11 @@ export async function addItems(db: SupabaseClient, email: string, args: Json): P
     if (b !== p.brand) {
       throw new InputError(`items[${idx}]: Project ${label} hanya untuk brand ${p.brand}; item brand ${b} tidak bisa ditambahkan ke sini. Tambahkan ke project ${b}.`);
     }
-    const patch = buildPatch({ nama_produk: (rest as Json).nama_produk, ...rest }, ITEM_FIELDS, options, ITEM_ALIASES);
+    const master = applyMaster(rest as Json, products, b, options);
+    const patch = buildPatch({ nama_produk: master.input.nama_produk, ...master.input }, ITEM_FIELDS, options, ITEM_ALIASES);
     const batch = norm(patch.no_batch);
     const info = { urutan: idx, brand: b, nama_produk: patch.nama_produk, no_batch: patch.no_batch };
+    const catatanMaster = master.notes(patch);
     if (batch) {
       if (dalamPermintaan.has(batch)) {
         dilewati.push({ ...info, alasan: `Batch ini ganda dalam permintaan yang sama (sama dengan items[${dalamPermintaan.get(batch)}]).` });
@@ -368,6 +409,7 @@ export async function addItems(db: SupabaseClient, email: string, args: Json): P
       if (owner && owner !== b) throw new InputError(`items[${idx}]: ${patch.kelompok_koding} sudah dipakai brand ${owner}. Pilih kelompok ${b} lain atau kelompok baru.`);
       kelompokBrand.set(patch.kelompok_koding, b);
     }
+    for (const pesan of catatanMaster) peringatan.push({ ...info, pesan });
     rows.push({ ...ITEM_DEFAULTS, ...patch, brand: b, project_id: p.id, updated_by: auditOf(email) });
   });
 
@@ -476,74 +518,144 @@ export async function autoGroup(db: SupabaseClient, email: string, args: Json): 
   return { project: label, disimpan: true, jumlah_item: assignments.size, kelompok_terlalu_besar: oversized, rencana };
 }
 
-// ------------------------------------------------------------ sampel belum ada
+// ------------------------------------------------------------ sampel belum ada (tidak dipakai lagi)
 
-const SAMPLE_COLS = "id,brand,nama_produk,gramasi,no_batch,sediaan,cek_kemasan,kemasan,selesai,updated_by,updated_at";
+/** Tabel sample_missing tidak dipakai lagi: "Sampel Belum Ada" = item dengan sampel_pertinggal TIDAK ADA / BELUM DICEK. */
+export function addSamples(_db: SupabaseClient, _email: string, _args: Json): Promise<Json> {
+  return Promise.reject(new InputError(PESAN_SAMPEL_LAMA, 410));
+}
 
-export async function addSamples(db: SupabaseClient, email: string, args: Json): Promise<Json> {
-  const list = asArray(args.samples, "samples");
+export function updateSamples(_db: SupabaseClient, _email: string, _args: Json): Promise<Json> {
+  return Promise.reject(new InputError(PESAN_SAMPEL_LAMA, 410));
+}
+
+// ------------------------------------------------------------ master produk
+
+/** Kolom master produk yang boleh diisi (selain brand, nama, alias, aktif). */
+const PRODUCT_TEXT_FIELDS: Record<string, Kind> = {
+  kode: { kind: "text", upper: true },
+  sediaan: { kind: "option", kategori: "sediaan" },
+  gramasi: { kind: "text" },
+  kemasan: { kind: "option", kategori: "kemasan" },
+  catatan: { kind: "text" },
+};
+const PRODUCT_KEYS = ["brand", "nama", ...Object.keys(PRODUCT_TEXT_FIELDS), "alias", "aktif"];
+
+function aliasList(v: unknown, label: string, nama: string): string[] {
+  if (v === null) return [];
+  const list = typeof v === "string" ? v.split(/[,;\n]/) : v;
+  if (!Array.isArray(list)) throw new InputError(`${label}: 'alias' harus berupa daftar teks, mis. ["GIFIX KAPSUL", "GI FIX"].`);
+  const out: string[] = [];
+  for (const a of list) {
+    if (a !== null && typeof a !== "string" && typeof a !== "number") throw new InputError(`${label}: setiap alias harus berupa teks.`);
+    const n = norm(a == null ? "" : String(a));
+    if (n && n !== nama && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * Tambah/ubah master produk. Dicocokkan menurut brand + nama (tidak peka huruf besar/kecil):
+ * sudah ada → diubah (hanya kolom yang dikirim), belum ada → ditambahkan.
+ * Lebih dari 1 isian = pratinjau kecuali simpan=true.
+ */
+export async function upsertProducts(db: SupabaseClient, email: string, args: Json): Promise<Json> {
+  const list = asArray(args.products, "products");
   const options = await loadOptions(db);
-  const existing = new Set(
-    (check(await db.from("sample_missing").select("brand, nama_produk, no_batch")) as Row[]).map((r) => `${r.brand}|${norm(r.nama_produk)}|${norm(r.no_batch)}`),
-  );
-  const rows: Row[] = [];
-  const dilewati: Json[] = [];
+  const existing = check(await db.from("products").select(PRODUCT_COLS)) as Row[];
+  const byKey = new Map(existing.map((p) => [`${p.brand}|${norm(p.nama)}`, p]));
+
+  const inserts: Row[] = [];
+  const updates: { id: string; patch: Row; info: Json }[] = [];
+  const tanpaPerubahan: Json[] = [];
+  const peringatan: Json[] = [];
+  const seen = new Map<string, number>();
+
   list.forEach((raw, idx) => {
-    if (!raw || typeof raw !== "object") throw new InputError(`samples[${idx}] harus berupa objek.`);
-    const patch = buildPatch(raw, SAMPLE_FIELDS, options);
-    if (!patch.brand) throw new InputError(`samples[${idx}]: 'brand' wajib diisi.`);
-    const key = `${patch.brand}|${patch.nama_produk}|${norm(patch.no_batch)}`;
-    if (existing.has(key)) {
-      dilewati.push({ urutan: idx, nama_produk: patch.nama_produk, no_batch: patch.no_batch, alasan: "Sudah ada di daftar sampel." });
+    const label = `products[${idx}]`;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new InputError(`${label} harus berupa objek.`);
+    const input = raw as Json;
+    const unknown = Object.keys(input).filter((k) => !PRODUCT_KEYS.includes(k));
+    if (unknown.length) throw new InputError(`${label}: kolom ${unknown.join(", ")} tidak dikenal. Kolom yang boleh: ${PRODUCT_KEYS.join(", ")}.`);
+    const brand = normalizeValue("brand", { kind: "brand" }, input.brand, options)!;
+    const nama = normalizeValue("nama", { kind: "text", upper: true, required: true }, input.nama, options)!;
+    const key = `${brand}|${nama}`;
+    if (seen.has(key)) throw new InputError(`${label}: produk ${brand} '${nama}' ganda dalam permintaan yang sama (sama dengan products[${seen.get(key)}]).`);
+    seen.set(key, idx);
+
+    const patch: Row = {};
+    for (const [field, spec] of Object.entries(PRODUCT_TEXT_FIELDS)) {
+      if (field in input) patch[field] = normalizeValue(field, spec, input[field], options);
+    }
+    if ("alias" in input) patch.alias = aliasList(input.alias, label, nama);
+    if ("aktif" in input) {
+      if (typeof input.aktif !== "boolean") throw new InputError(`${label}: 'aktif' harus true atau false.`);
+      patch.aktif = input.aktif;
+    }
+
+    // alias yang sudah dipakai produk lain di brand yang sama (informasi, tidak memblokir)
+    const others = existing.filter((p) => p.brand === brand && norm(p.nama) !== nama);
+    for (const a of (patch.alias as string[] | undefined) ?? []) {
+      const clash = others.find((p) => norm(p.nama) === a || (Array.isArray(p.alias) ? p.alias : []).some((x: string) => norm(x) === a));
+      if (clash) peringatan.push({ urutan: idx, brand, nama, pesan: `Alias '${a}' juga dipakai/menjadi nama produk ${clash.nama}.` });
+    }
+    const asAlias = others.find((p) => (Array.isArray(p.alias) ? p.alias : []).some((x: string) => norm(x) === nama));
+    if (asAlias) peringatan.push({ urutan: idx, brand, nama, pesan: `'${nama}' tercatat sebagai alias produk ${asAlias.nama}.` });
+
+    const cur = byKey.get(key);
+    if (!cur) {
+      inserts.push({ brand, nama, ...patch, updated_by: auditOf(email) });
       return;
     }
-    existing.add(key);
-    rows.push({ cek_kemasan: "BELUM", selesai: "BELUM", ...patch, updated_by: auditOf(email) });
+    const perubahan: Record<string, { lama: unknown; baru: unknown }> = {};
+    for (const [k, baru] of Object.entries(patch)) {
+      const lama = k === "alias" ? (Array.isArray(cur.alias) ? cur.alias : []) : cur[k] ?? null;
+      if (!sameValue(lama, baru)) perubahan[k] = { lama, baru };
+    }
+    // nama sama tetapi beda huruf besar/kecil → rapikan ke huruf besar
+    if (cur.nama !== nama) perubahan.nama = { lama: cur.nama, baru: nama };
+    const info = { id: cur.id, brand, nama };
+    if (Object.keys(perubahan).length === 0) {
+      tanpaPerubahan.push(info);
+      return;
+    }
+    updates.push({ id: cur.id, patch: Object.fromEntries(Object.entries(perubahan).map(([k, v]) => [k, v.baru])), info: { ...info, perubahan } });
   });
+
   if (needsPreview(list.length, args)) {
     return {
       disimpan: false,
       pesan: PESAN_PRATINJAU,
-      jumlah: { diperiksa: list.length, akan_ditambahkan: rows.length, dilewati: dilewati.length },
-      akan_ditambahkan: rows.map(({ updated_by: _u, ...r }) => r),
-      dilewati,
+      jumlah: { diperiksa: list.length, akan_ditambahkan: inserts.length, akan_diubah: updates.length, tanpa_perubahan: tanpaPerubahan.length },
+      akan_ditambahkan: inserts.map(({ updated_by: _u, ...r }) => r),
+      akan_diubah: updates.map((u) => u.info),
+      tanpa_perubahan: tanpaPerubahan,
+      ...(peringatan.length ? { peringatan } : {}),
     };
   }
-  let added: Row[] = [];
-  if (rows.length) {
-    const { data, error } = await db.from("sample_missing").insert(rows).select(SAMPLE_COLS);
-    if (error) throw new InputError(dupMessage(error.message));
-    added = data as Row[];
-  }
-  return { disimpan: true, ditambahkan: added.length, dilewati, sampel: added };
-}
 
-export async function updateSamples(db: SupabaseClient, email: string, args: Json): Promise<Json> {
-  const ids = [...new Set(asArray(args.sample_ids, "sample_ids", 200).map(String))];
-  const patch = buildPatch(args.changes, SAMPLE_FIELDS, await loadOptions(db));
-  if (needsPreview(ids.length, args)) {
-    const current = check(await db.from("sample_missing").select(SAMPLE_COLS).in("id", ids)) as Row[];
-    const found = new Set(current.map((r) => r.id));
-    const rencana = current.map((r) => ({ id: r.id, brand: r.brand, nama_produk: r.nama_produk, no_batch: r.no_batch, perubahan: diffOf(r, patch) }));
-    const berubah = rencana.filter((r) => Object.keys(r.perubahan).length > 0);
-    return {
-      disimpan: false,
-      pesan: PESAN_PRATINJAU,
-      jumlah: { sampel_ditemukan: current.length, akan_berubah: berubah.length, tanpa_perubahan: current.length - berubah.length, tidak_ditemukan: ids.length - current.length },
-      rencana: berubah,
-      tanpa_perubahan: rencana.filter((r) => Object.keys(r.perubahan).length === 0).map((r) => r.id),
-      tidak_ditemukan: ids.filter((id) => !found.has(id)),
-    };
+  const ditambahkan: Row[] = [];
+  if (inserts.length) {
+    const { data, error } = await db.from("products").insert(inserts).select(PRODUCT_COLS);
+    if (error) throw new InputError(/duplicate|unique/i.test(error.message) ? "Data ganda: produk dengan brand + nama tersebut sudah ada." : error.message);
+    ditambahkan.push(...(data as Row[]));
   }
-  const { data, error } = await db
-    .from("sample_missing")
-    .update({ ...patch, updated_by: auditOf(email) })
-    .in("id", ids)
-    .select(SAMPLE_COLS);
-  if (error) throw new InputError(dupMessage(error.message));
-  const rows = data as Row[];
-  const found = new Set(rows.map((r) => r.id));
-  return { disimpan: true, diubah: rows.length, tidak_ditemukan: ids.filter((id) => !found.has(id)), sampel: rows };
+  const diubah: Row[] = [];
+  for (const u of updates) {
+    const { data, error } = await db.from("products").update({ ...u.patch, updated_by: auditOf(email) }).eq("id", u.id).select(PRODUCT_COLS).single();
+    if (error) throw new InputError(/duplicate|unique/i.test(error.message) ? `Data ganda: produk ${u.info.brand} '${u.info.nama}' sudah ada.` : error.message);
+    diubah.push(data as Row);
+  }
+  return {
+    disimpan: true,
+    ditambahkan: ditambahkan.length,
+    diubah: diubah.length,
+    tanpa_perubahan: tanpaPerubahan,
+    ...(peringatan.length ? { peringatan } : {}),
+    produk: [...ditambahkan, ...diubah].map(productView),
+  };
 }
 
 // ------------------------------------------------------------ skema untuk AI

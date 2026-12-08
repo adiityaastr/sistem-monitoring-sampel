@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { Item, ItemInput, MasterOption, McpToken, Project, SampleMissing, TeamMember } from './types';
+import type { AuditEntry, Item, ItemInput, MasterOption, McpToken, Product, Project, SampleMissing, TeamMember } from './types';
 import type { DeletedRecord } from './globalSearch';
 
 function check<T>(res: { data: T | null; error: { message: string } | null }): T {
@@ -24,8 +24,8 @@ export async function updateProject(id: string, patch: Partial<Project>): Promis
   return check(await supabase.from('projects').update(patch).eq('id', id).select().single());
 }
 
-export async function deleteProject(id: string): Promise<void> {
-  check(await supabase.from('projects').delete().eq('id', id));
+export async function deleteProject(id: string, alasan: string): Promise<void> {
+  await deleteRows('projects', [id], alasan);
 }
 
 // ---------------------------------------------------------------- items
@@ -72,8 +72,17 @@ export async function insertItems(rows: ItemInput[]): Promise<Item[]> {
   return out;
 }
 
-export async function deleteItems(ids: string[]): Promise<void> {
-  check(await supabase.from('items').delete().in('id', ids));
+/**
+ * Hapus dengan alasan (soft delete): baris diarsipkan otomatis ke deleted_records
+ * oleh trigger database dan bisa dipulihkan dari menu Arsip.
+ */
+export async function deleteRows(table: 'items' | 'projects' | 'products', ids: string[], alasan: string): Promise<number> {
+  if (ids.length === 0) return 0;
+  return check(await supabase.rpc('delete_rows', { p_table: table, p_ids: ids, p_alasan: alasan, p_via: 'WEB' })) as number;
+}
+
+export async function deleteItems(ids: string[], alasan: string): Promise<void> {
+  await deleteRows('items', ids, alasan);
 }
 
 /** Simpan kelompok koding untuk banyak item (satu query per kelompok). */
@@ -84,9 +93,48 @@ export async function assignKelompok(assignments: Map<string, string | null>): P
 }
 
 // ------------------------------------------------------ arsip terhapus
-/** Arsip data yang dihapus lewat MCP/REST API (tabel deleted_records), terbaru dulu. */
+/** Arsip semua data yang dihapus (web, MCP, API), terbaru dulu. */
 export async function fetchDeletedRecords(limit = 2000): Promise<DeletedRecord[]> {
-  return check(await supabase.from('deleted_records').select('id, table_name, record_id, project_nama, data, deleted_by, deleted_via, deleted_at').order('deleted_at', { ascending: false }).limit(limit));
+  return check(
+    await supabase
+      .from('deleted_records')
+      .select('id, table_name, record_id, project_id, project_nama, data, deleted_by, deleted_via, deleted_at, alasan, restored_at, restored_by')
+      .order('deleted_at', { ascending: false })
+      .limit(limit),
+  );
+}
+
+/** Pulihkan satu arsip; project ikut memulihkan item-nya yang terhapus bersamanya. */
+export async function restoreDeleted(id: string, withItems = true): Promise<{ tabel: string; record_id: string; item_ikut_dipulihkan: number }> {
+  return check(await supabase.rpc('restore_deleted', { p_id: id, p_with_items: withItems }));
+}
+
+// ------------------------------------------------------ riwayat perubahan
+/** Riwayat satu record, atau semua perubahan dalam satu project (terbaru dulu). */
+export async function fetchHistory(filter: { recordId?: string; projectId?: string }, limit = 300): Promise<AuditEntry[]> {
+  let q = supabase.from('audit_log').select('*').order('at', { ascending: false }).limit(limit);
+  if (filter.recordId) q = q.eq('record_id', filter.recordId);
+  if (filter.projectId) q = q.eq('project_id', filter.projectId);
+  return check(await q);
+}
+
+// --------------------------------------------------------- master produk
+export async function fetchProducts(): Promise<Product[]> {
+  return check(await supabase.from('products').select('*').order('brand').order('nama'));
+}
+
+export async function upsertProduct(p: Partial<Product> & Pick<Product, 'brand' | 'nama'>): Promise<Product> {
+  return check(await supabase.from('products').upsert(p).select().single());
+}
+
+// ---------------------------------------------------------- impor
+/** Simpan hasil impor dalam SATU transaksi (semua berhasil atau semua dibatalkan). */
+export async function importItems(
+  projectId: string,
+  inserts: Partial<Item>[],
+  updates: { id: string; changes: Partial<Item> }[],
+): Promise<{ ditambahkan: number; diperbarui: number }> {
+  return check(await supabase.rpc('import_items', { p_project: projectId, p_inserts: inserts, p_updates: updates }));
 }
 
 // ------------------------------------------------------- sample_missing

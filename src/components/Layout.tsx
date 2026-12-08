@@ -9,6 +9,7 @@ const NAV = [
   { to: '/koding', label: 'List Koding' },
   { to: '/sampel', label: 'Sampel Belum Ada' },
   { to: '/impor', label: 'Impor' },
+  { to: '/arsip', label: 'Arsip' },
   { to: '/pengaturan', label: 'Pengaturan' },
 ];
 

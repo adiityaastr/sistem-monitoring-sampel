@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { deleteProject, fetchBatchIndex, fetchProject, fetchProjects, insertItems, updateProject } from '../lib/data';
+import { deleteProject, fetchBatchIndex, fetchProducts, fetchProject, fetchProjects, insertItems, updateProject } from '../lib/data';
+import { findProduct, gramasiWarning } from '../lib/products';
 import { describeMatch, findBatchMatches, projectLabel, type BatchMatch } from '../lib/project';
 import { exportProjectXlsx } from '../lib/excelExport';
 import { langkahBerikutnya, norm, STEP_ORDER } from '../lib/rules';
@@ -8,7 +9,7 @@ import { STEP_BAR } from '../lib/badge';
 import { kelompokOptions } from '../lib/koding';
 import type { SortState } from '../lib/sorting';
 import { useItems } from '../lib/useItems';
-import type { Brand, Project } from '../lib/types';
+import type { Brand, Product, Project } from '../lib/types';
 import { PageHeader } from '../components/Layout';
 import { BulkBar, ItemTable } from '../components/ItemTable';
 import { RekapPanel } from '../components/RekapPanel';
@@ -16,7 +17,8 @@ import { SelectCell } from '../components/cells';
 import { useOptions } from '../components/OptionsProvider';
 import { useAuth } from '../components/AuthProvider';
 import { Button, ErrorBox, Field, inputCls, Modal, Spinner, errMsg, useToast } from '../components/ui';
-import { IconArrowLeft, IconChevronDown, IconDownload, IconExternal, IconFolder, IconPencil, IconPlus, IconSearch } from '../components/icons';
+import { IconArrowLeft, IconChevronDown, IconDownload, IconExternal, IconFolder, IconHistory, IconPencil, IconPlus, IconSearch } from '../components/icons';
+import { HistoryModal } from '../components/HistoryModal';
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -32,6 +34,7 @@ export function ProjectDetailPage() {
   const [showRekap, setShowRekap] = useState(() => typeof window === 'undefined' || window.matchMedia('(min-width: 640px)').matches);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // urutan kolom; null = urutan bawaan
   const [sort, setSort] = useState<SortState | null>(null);
@@ -106,6 +109,10 @@ export function ProjectDetailPage() {
               <IconPencil className="h-3.5 w-3.5" />
               Ubah project
             </Button>
+            <Button onClick={() => setShowHistory(true)}>
+              <IconHistory className="h-3.5 w-3.5" />
+              Riwayat
+            </Button>
             <Button onClick={() => exportProjectXlsx(project, items).catch((e) => toast(errMsg(e), 'error'))}>
               <IconDownload />
               Ekspor Excel
@@ -178,9 +185,9 @@ export function ProjectDetailPage() {
           items={selectedItems}
           onClear={() => setSelected(new Set())}
           onApply={(p) => bulk([...selected], p)}
-          onDelete={async () => {
-            // konfirmasi sudah lewat pratinjau di BulkBar
-            await remove([...selected]);
+          onDelete={async (alasan) => {
+            // konfirmasi & alasan sudah lewat pratinjau di BulkBar
+            await remove([...selected], alasan);
             setSelected(new Set());
           }}
         />
@@ -197,6 +204,7 @@ export function ProjectDetailPage() {
           toast('Item ditambahkan');
         }}
       />
+      <HistoryModal open={showHistory} title={`Riwayat perubahan — ${projectLabel(project)}`} projectId={project.id} onClose={() => setShowHistory(false)} />
       <EditProjectModal open={editing} project={project} onClose={() => setEditing(false)} onSave={saveProject} />
     </>
   );
@@ -212,13 +220,26 @@ function AddItemModal({ open, project, onClose, onSave }: { open: boolean; proje
   const [busy, setBusy] = useState(false);
   // batch yang sama ditemukan di project lain: tampilkan dulu, simpan hanya bila dikonfirmasi
   const [dupes, setDupes] = useState<BatchMatch[] | null>(null);
+  // master produk brand ini: saran nama, isi otomatis, peringatan gramasi
+  const [products, setProducts] = useState<Product[]>([]);
 
   useEffect(() => {
     if (open) {
       setForm((f) => ({ ...f, no_batch: '' }));
       setDupes(null);
+      fetchProducts().then((ps) => setProducts(ps.filter((p) => p.brand === brand && p.aktif)), () => setProducts([]));
     }
-  }, [open]);
+  }, [open, brand]);
+
+  const master = findProduct(products, brand, form.nama_produk);
+  const aliasOf = master && norm(master.nama) !== norm(form.nama_produk) ? master.nama : null;
+  const gramWarn = gramasiWarning(master, form.gramasi);
+
+  // nama cocok dengan master: isi sediaan & gramasi yang masih kosong
+  const applyMaster = () => {
+    if (!master) return;
+    setForm((f) => ({ ...f, sediaan: f.sediaan || master.sediaan || '', gramasi: f.gramasi || master.gramasi || '' }));
+  };
 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => {
     setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -244,7 +265,8 @@ function AddItemModal({ open, project, onClose, onSave }: { open: boolean; proje
       }
       await onSave({
         brand,
-        nama_produk: form.nama_produk.trim().toUpperCase(),
+        // alias di master produk → nama resmi
+        nama_produk: master ? master.nama : form.nama_produk.trim().toUpperCase(),
         gramasi: form.gramasi.trim() || null,
         no_batch: norm(form.no_batch) || null,
         sediaan: form.sediaan || null,
@@ -321,12 +343,21 @@ function AddItemModal({ open, project, onClose, onSave }: { open: boolean; proje
           <input className={`${inputCls} bg-slate-50`} value={brand} readOnly aria-readonly title="Mengikuti brand project" />
         </Field>
         <Field label="Gramasi">
-          <input className={inputCls} value={form.gramasi} onChange={set('gramasi')} placeholder="150 ML" />
+          <input className={inputCls} value={form.gramasi} onChange={set('gramasi')} placeholder={master?.gramasi ?? '150 ML'} />
+          {gramWarn && <span className="mt-1 block text-xs font-medium text-amber-800">{gramWarn}</span>}
         </Field>
         <div className="col-span-2">
-          <Field label="Nama produk">
-            <input className={inputCls} value={form.nama_produk} onChange={set('nama_produk')} autoFocus />
+          <Field label="Nama produk" hint={master ? undefined : products.length ? 'Belum ada di master produk; boleh tetap disimpan.' : undefined}>
+            <input className={inputCls} value={form.nama_produk} onChange={set('nama_produk')} onBlur={applyMaster} list="master-produk" autoFocus autoComplete="off" />
           </Field>
+          <datalist id="master-produk">
+            {products.map((p) => (
+              <option key={p.id} value={p.nama}>
+                {[p.gramasi, p.sediaan].filter(Boolean).join(' · ')}
+              </option>
+            ))}
+          </datalist>
+          {aliasOf && <p className="mt-1 text-xs text-sky-800">Alias dari master produk: akan disimpan sebagai <b>{aliasOf}</b>.</p>}
         </div>
         <Field label="No batch" hint="6 digit terakhir = tanggal (DDMMYY)">
           <input className={inputCls} value={form.no_batch} onChange={set('no_batch')} placeholder="SKD 130426" />
@@ -389,10 +420,18 @@ function EditProjectModal({ open, project, onClose, onSave }: { open: boolean; p
               variant="danger"
               className="mr-auto"
               onClick={async () => {
-                if (!confirm(`Hapus ${projectLabel(project)} beserta SEMUA itemnya? Tindakan ini tidak bisa dibatalkan.`)) return;
+                const alasan = prompt(`Hapus ${projectLabel(project)} beserta SEMUA itemnya?
+Project dan item disimpan di Arsip dan bisa dipulihkan.
+
+Tulis alasan penghapusan:`);
+                if (alasan === null) return;
+                if (!alasan.trim()) {
+                  toast('Alasan penghapusan wajib diisi', 'error');
+                  return;
+                }
                 try {
-                  await deleteProject(project.id);
-                  toast('Project dihapus');
+                  await deleteProject(project.id, alasan.trim());
+                  toast('Project dihapus. Bisa dipulihkan dari menu Arsip.');
                   nav('/');
                 } catch (e) {
                   toast(errMsg(e), 'error');

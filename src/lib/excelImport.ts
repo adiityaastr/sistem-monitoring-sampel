@@ -50,9 +50,9 @@ export interface ParsedWorkbook {
 
 // ------------------------------------------------------------- headers
 
-type Field = keyof ItemRow | 'brand';
+export type Field = keyof ItemRow | 'brand';
 
-const HEADER_ALIASES: Record<string, Field> = {
+export const HEADER_ALIASES: Record<string, Field> = {
   'BRAND': 'brand',
   'NAMA PRODUK': 'nama_produk',
   'PRODUK': 'nama_produk',
@@ -109,13 +109,13 @@ const HEADER_ALIASES: Record<string, Field> = {
 };
 
 /** Field yang nilainya pilihan (disimpan huruf besar). */
-const UPPER_FIELDS = new Set<Field>([
+export const UPPER_FIELDS = new Set<Field>([
   'brand', 'no_batch', 'sediaan', 'kebutuhan', 'cek_kemasan', 'kemasan', 'kelompok_koding',
   'diserahkan_ke_koding', 'koding_kemasan', 'diserahkan_ke_produksi', 'status_sampel', 'selesai', 'sampel_pertinggal',
 ]);
 
-const LINK_FIELDS = new Set<Field>(['file_kemasan']);
-const DATE_FIELDS = new Set<Field>(['tanggal_diserahkan', 'tanggal_diserahkan_koding', 'tanggal_terima_koding', 'tanggal_terima_produksi', 'tanggal_cpb']);
+export const LINK_FIELDS = new Set<Field>(['file_kemasan']);
+export const DATE_FIELDS = new Set<Field>(['tanggal_diserahkan', 'tanggal_diserahkan_koding', 'tanggal_terima_koding', 'tanggal_terima_produksi', 'tanggal_cpb']);
 
 function pertinggalValue(v: string | null | undefined, rowNumber: number, warnings: string[]): SampelPertinggal {
   if (!v) return 'BELUM DICEK';
@@ -124,7 +124,7 @@ function pertinggalValue(v: string | null | undefined, rowNumber: number, warnin
   return 'BELUM DICEK';
 }
 
-function headerKey(v: unknown): string {
+export function headerKey(v: unknown): string {
   return norm(String(v ?? '').replace(/[^A-Za-z0-9 ]+/g, ' '));
 }
 

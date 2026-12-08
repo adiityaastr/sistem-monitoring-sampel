@@ -85,11 +85,11 @@ export function useItems(projectId: string | undefined) {
   );
 
   const remove = useCallback(
-    async (ids: string[]) => {
+    async (ids: string[], alasan: string) => {
       try {
-        await deleteItems(ids);
+        await deleteItems(ids, alasan);
         setItems((prev) => prev.filter((i) => !ids.includes(i.id)));
-        toast(`${ids.length} item dihapus`);
+        toast(`${ids.length} item dihapus. Bisa dipulihkan dari menu Arsip.`);
       } catch (e) {
         toast(`Gagal menghapus: ${errMsg(e)}`, 'error');
       }

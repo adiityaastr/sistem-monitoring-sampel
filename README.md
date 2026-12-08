@@ -14,15 +14,20 @@ Aplikasi web untuk tim desain kemasan (brand **EPI** dan **AZH**) yang mengganti
 | **Cari** | Pencarian global ke semua project AZH & EPI (aktif dan selesai), Sampel Belum Ada, dan arsip data terhapus. Cari nama produk, no batch, gramasi, PIC, kelompok koding, Tanggal CPB, status, atau catatan; hasil menyebut lokasi datanya. Filter brand, project, sampel pertinggal, selesai. |
 | **Detail Project** | Tabel item project (satu brand). Tiap item punya **PIC**, **Tanggal CPB**, dan **Sampel Pertinggal**. Sel diedit langsung, filter per kolom, cari nama/batch, ubah/hapus massal dengan pratinjau, Rekap Monitoring, ekspor Excel. |
 | **List Koding** | Kelompokkan otomatis dengan pratinjau (maks. 10 item, satu produk tidak dipecah), ubah kelompok manual, tandai sudah diserahkan, cetak, ekspor Excel. |
-| **Sampel Belum Ada** | Tabel sampel yang belum ada, dengan filter dan edit langsung. |
+| **Sampel Belum Ada** | Tampilan otomatis dari item semua project yang sampel pertinggalnya **TIDAK ADA** atau **BELUM DICEK** (tidak ada daftar terpisah). Status dan catatan sampel bisa diubah langsung; yang berubah adalah item aslinya. |
+| **Arsip** | Semua data yang dihapus (web, MCP, API) beserta alasan, siapa, dan kapan. Bisa dipulihkan; project ikut memulihkan item yang terhapus bersamanya. |
 | **Impor** | Impor file .xlsx lama, tampilkan pratinjau, lalu simpan. Tiap blok brand menjadi project sendiri (`EPI — SISIPAN x`, `AZH — SISIPAN x`). Batch yang sudah ada (brand + no batch, di project mana pun) dilewati. |
-| **Pengaturan** | Kelola pilihan dropdown (master_options) dan anggota tim. |
+| **Pengaturan** | Kelola pilihan dropdown (master_options), anggota tim, akses AI, dan **master produk** per brand (nama resmi, kode, sediaan/gramasi/kemasan standar, alias). |
 
 ### Aturan data
 
 - **Satu project = satu brand.** Brand dipilih saat project dibuat dan selalu tampil di nama project (`AZH — SISIPAN 14`). Nama project unik per brand, jadi `AZH — SISIPAN 14` dan `EPI — SISIPAN 14` boleh ada bersamaan. Database menolak item yang brand-nya berbeda dari brand project, dan brand project terkunci setelah berisi item.
 - **Cek duplikat lintas project.** Identitas batch = brand + no batch (huruf besar, spasi dirapikan). Saat menambah item, impor, atau lewat MCP, batch yang sudah ada di project lain ditampilkan lokasinya; tambah item manual baru tersimpan setelah dikonfirmasi, impor dan MCP melewatinya.
 - **Sampel pertinggal** (`BELUM DICEK` / `ADA` / `TIDAK ADA` / `TIDAK BERLAKU`) terpisah dari Status Sampel produksi dan tidak memengaruhi Langkah Berikutnya. Item baru otomatis `BELUM DICEK`.
+- **Satu sumber data.** Setiap produk/batch hanya satu record di tabel `items`. "Sampel Belum Ada" hanyalah filter `sampel_pertinggal` (tabel lama `sample_missing` tidak dipakai lagi).
+- **Master produk.** Saat menambah item, nama produk disarankan dari master; alias otomatis diganti ke nama resmi, sediaan & gramasi kosong terisi dari standar, dan gramasi yang berbeda diberi peringatan.
+- **Riwayat perubahan.** Trigger database mencatat setiap tambah/ubah/hapus item, project, dan master produk ke `audit_log` (kolom lama → baru, siapa, sumber: WEB / AI / API / IMPOR / PULIHKAN). Lihat lewat tombol riwayat di tiap item atau **Riwayat** di halaman project.
+- **Soft delete.** Hapus selalu meminta alasan (fungsi `delete_rows`). Trigger menyalin baris yang dihapus, termasuk item yang ikut terhapus bersama project, ke `deleted_records`, dan `restore_deleted` memulihkannya.
 - **Pratinjau wajib untuk perubahan massal.** Ubah massal, hapus massal, dan kelompokkan otomatis menampilkan daftar item beserta nilai lama → baru sebelum disimpan. Lewat MCP, tambah/ubah lebih dari satu baris hanya menghasilkan pratinjau sampai dipanggil ulang dengan `simpan=true`.
 
 ### Aturan otomatis
@@ -122,36 +127,45 @@ Kunci dikirim lewat header `Authorization: Bearer <key>`, header `X-API-Key: <ke
 
 **MCP untuk asisten AI** (Claude, ChatGPT, Cursor, VS Code, dll.)
 - Alamat: `https://<project-ref>.supabase.co/functions/v1/mcp` (Streamable HTTP, fungsi `supabase/functions/mcp`).
-- Tools: `list_projects`, `get_project`, `search_items`, `global_search`, `get_koding_groups`, `list_missing_samples`.
+- Tools baca: `list_projects`, `get_project`, `search_items`, `global_search`, `get_koding_groups`, `list_missing_samples`,
+  `list_products`, `get_record_history`.
 - Parameter `project` menerima id, label (`AZH — SISIPAN 14`, `AZH SISIPAN 14`, `AZH 14`), atau nama/nomor saja bila hanya cocok dengan
   satu project; bila nama sama ada di dua brand, sertakan brand (atau parameter `brand`).
 - `global_search`: `query` (min. 2 huruf) plus filter `brand`, `project`, `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`.
   Mencari di item semua project, nama project, dan arsip `deleted_records`; tiap hasil menyebut lokasinya dan kolom yang cocok (`cocok_di`).
+- `list_missing_samples`: item dengan sampel pertinggal `TIDAK ADA` (bawaan), `BELUM DICEK`, atau `semua`; filter `brand`, `project`, `query`.
+- `list_products`: master produk (`brand`, `query` nama/alias/kode, `aktif` true/false/semua).
+- `get_record_history`: riwayat perubahan satu item (`item_id`) atau satu project (`project`), terbaru dulu, berisi kolom lama → baru.
 - Tools tulis (hanya untuk API key yang dicentang **Izinkan AI menambah & mengubah data**):
   `create_project` (wajib `brand`), `update_project` (brand tidak bisa diubah), `add_items`, `update_items`, `auto_group_koding`,
-  `add_missing_samples`, `update_missing_samples`. Lebih dari satu baris = pratinjau dulu (tidak ada yang tersimpan), simpan dengan
-  `simpan=true` setelah pengguna setuju. `add_items` memakai brand project bila `brand` tidak diisi, menolak brand yang berbeda, dan
-  melewati batch yang sudah ada di project mana pun (kecuali `izinkan_duplikat_lintas_proyek=true` untuk project lain).
-  Kolom baru yang bisa diisi: `tanggal_cpb` (YYYY-MM-DD) dan `sampel_pertinggal`. Nilai divalidasi seperti di aplikasi (pilihan dropdown,
-  `KODING n`, tanggal `YYYY-MM-DD`) dan setiap perubahan tercatat di `updated_by` sebagai `<email> (via AI)`. Logika tulis ada di `_shared/mutations.ts`.
-- Tools hapus (hanya untuk API key yang dicentang **Izinkan menghapus data**): `delete_items`, `delete_missing_samples`, dan
-  `delete_project` (khusus kunci milik admin; ikut menghapus semua item project). Selalu dua langkah: tanpa `konfirmasi=true`
-  hanya pratinjau, baru terhapus setelah dipanggil lagi dengan `konfirmasi=true`. Maks 200 baris per panggilan.
+  `upsert_products`. Lebih dari satu baris = pratinjau dulu (tidak ada yang tersimpan), simpan dengan `simpan=true` setelah pengguna
+  setuju. `add_items` memakai brand project bila `brand` tidak diisi, menolak brand yang berbeda, melewati batch yang sudah ada di
+  project mana pun (kecuali `izinkan_duplikat_lintas_proyek=true` untuk project lain), mengganti alias ke nama resmi master produk,
+  mengisi sediaan/gramasi kosong dari master, dan memberi `peringatan` bila gramasi berbeda dari master. Kolom yang bisa diisi termasuk
+  `tanggal_cpb` (YYYY-MM-DD) dan `sampel_pertinggal`. Nilai divalidasi seperti di aplikasi dan setiap perubahan tercatat di `updated_by`
+  sebagai `<email> (via AI)` serta di riwayat perubahan. Logika tulis ada di `_shared/mutations.ts`.
+- `add_missing_samples`, `update_missing_samples`, `delete_missing_samples`: **tidak dipakai lagi** (selalu mengembalikan petunjuk untuk
+  memakai `add_items`/`update_items` dengan `sampel_pertinggal`).
+- Tools hapus (hanya untuk API key yang dicentang **Izinkan menghapus data**): `delete_items` dan `delete_project` (khusus kunci milik
+  admin; ikut menghapus semua item project). Selalu dua langkah: tanpa `konfirmasi=true` hanya pratinjau; hapus sungguhan butuh
+  `konfirmasi=true` **dan** `alasan`. Maks 200 baris per panggilan.
 
 **REST API** (Excel/Power BI, Google Sheets, skrip, aplikasi lain)
 - Basis: `https://<project-ref>.supabase.co/functions/v1/api` (fungsi `supabase/functions/api`). Buka tanpa kunci untuk daftar endpoint;
   spesifikasi OpenAPI 3.1 di `/openapi.json`.
-- Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`, `/items`, `/samples`, `/search`.
+- Endpoint (GET): `/projects`, `/projects/{project}`, `/projects/{project}/items`, `/projects/{project}/koding-groups`,
+  `/projects/{project}/history`, `/items`, `/items/{id}/history`, `/samples`, `/products`, `/search`.
   `{project}` boleh id, label (`AZH — SISIPAN 14`), atau nama/nomor bila hanya satu project yang cocok; tambahkan `?brand=AZH` bila nama
   sama ada di dua brand. `/items` mendukung filter `q`, `brand`, `langkah_berikutnya`, `kebutuhan`, `kelompok_koding`, `pic` (`-` = tanpa PIC),
-  `sampel_pertinggal`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`. `/search?q=…` = pencarian global
-  (filter `brand`, `project`, `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`).
-- Endpoint (DELETE, butuh kunci berizin hapus; langsung menghapus tanpa pratinjau): `/items/{id}` atau `/items?ids=a,b`,
-  `/samples/{id}` atau `/samples?ids=a,b`, `/projects/{project}` (khusus admin). Kunci tanpa izin mendapat HTTP 403.
+  `sampel_pertinggal`, `selesai`, `tanpa_link_file`, serta paginasi `limit` (maks 1000) & `offset`. `/samples` = item dengan sampel
+  pertinggal TIDAK ADA (`?status=BELUM DICEK` atau `semua`). `/search?q=…` = pencarian global (filter `brand`, `project`,
+  `sampel_pertinggal`, `selesai`, `sertakan_terhapus`, `limit`).
+- Endpoint (DELETE, butuh kunci berizin hapus dan `?alasan=`; langsung menghapus tanpa pratinjau): `/items/{id}` atau `/items?ids=a,b`,
+  `/projects/{project}` (khusus admin). Kunci tanpa izin mendapat HTTP 403.
 - Contoh: `curl -H "Authorization: Bearer msm_..." https://<project-ref>.supabase.co/functions/v1/api/projects/13/items?selesai=false`
 
-**Arsip hapus.** Setiap baris yang dihapus lewat MCP/API disalin dulu ke tabel `deleted_records` (isi lengkap, siapa, lewat MCP/API,
-kapan), jadi data masih bisa dipulihkan manual dari sana. Logika hapus ada di `_shared/deletions.ts`.
+**Arsip & pemulihan.** Semua hapus (web, MCP, API) lewat fungsi database `delete_rows`; trigger menyalin baris yang dihapus ke
+`deleted_records` (isi lengkap, alasan, siapa, lewat apa, kapan). Pulihkan dari menu **Arsip** di aplikasi (fungsi `restore_deleted`).
 
 **Logika bersama.** Kedua fungsi memakai `supabase/functions/_shared/monitoring.ts`, plus salinan `src/lib/rules.ts` & `koding.ts`
 di `_shared/`. Setelah mengubah kedua file itu jalankan `npm run mcp:sync` lalu deploy ulang `mcp` dan `api`; tes akan gagal bila salinannya tertinggal.

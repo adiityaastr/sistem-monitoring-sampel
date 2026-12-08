@@ -11,6 +11,7 @@ import { SamplesPage } from './pages/SamplesPage';
 import { ImportPage } from './pages/ImportPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SearchPage } from './pages/SearchPage';
+import { ArchivePage } from './pages/ArchivePage';
 
 export function App() {
   if (!isConfigured) {
@@ -35,6 +36,7 @@ export function App() {
                 <Route path="koding" element={<KodingPage />} />
                 <Route path="sampel" element={<SamplesPage />} />
                 <Route path="impor" element={<ImportPage />} />
+                <Route path="arsip" element={<ArchivePage />} />
                 <Route path="pengaturan" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>

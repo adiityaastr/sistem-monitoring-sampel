@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { fetchDeletedRecords, fetchItems, fetchProjects, fetchSamples } from '../lib/data';
+import { fetchDeletedRecords, fetchItems, fetchProjects } from '../lib/data';
 import { formatIsoDate } from '../lib/columns';
 import { globalSearch, type DeletedRecord, type ResultKind, type SearchResult } from '../lib/globalSearch';
 import { projectLabel } from '../lib/project';
@@ -41,8 +41,9 @@ export function SearchPage() {
 
   const load = () => {
     setError(null);
-    Promise.all([fetchProjects(), fetchItems(), fetchSamples(), fetchDeletedRecords().catch(() => [] as DeletedRecord[])])
-      .then(([projects, items, samples, deleted]) => setData({ projects, items, samples, deleted }))
+    // "Sampel Belum Ada" kini bagian dari item (sampel pertinggal), tabel lamanya tidak dicari lagi
+    Promise.all([fetchProjects(), fetchItems(), fetchDeletedRecords().catch(() => [] as DeletedRecord[])])
+      .then(([projects, items, deleted]) => setData({ projects, items, samples: [], deleted }))
       .catch((e) => setError(errMsg(e)));
   };
   useEffect(load, []);
@@ -74,7 +75,7 @@ export function SearchPage() {
 
   return (
     <>
-      <PageHeader title="Cari" subtitle="Cari di semua project AZH & EPI (aktif dan selesai), Sampel Belum Ada, dan data yang sudah dihapus." />
+      <PageHeader title="Cari" subtitle="Cari di semua project AZH & EPI (aktif dan selesai), termasuk sampel pertinggal, dan data yang sudah dihapus." />
 
       <div className="mb-3 flex flex-col gap-2">
         <div className="relative max-w-2xl">

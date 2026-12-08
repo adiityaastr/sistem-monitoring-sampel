@@ -74,6 +74,37 @@ export interface SampleMissing {
   updated_at?: string;
 }
 
+/** Master produk per brand (nama resmi + standar + alias ejaan lain). */
+export interface Product {
+  id: string;
+  brand: Brand;
+  nama: string;
+  kode: string | null;
+  sediaan: string | null;
+  gramasi: string | null;
+  kemasan: string | null;
+  alias: string[];
+  catatan: string | null;
+  aktif: boolean;
+  updated_by?: string | null;
+  updated_at?: string;
+}
+
+/** Satu baris riwayat perubahan (tabel audit_log, diisi trigger database). */
+export interface AuditEntry {
+  id: number;
+  table_name: string;
+  record_id: string | null;
+  project_id: string | null;
+  action: 'INSERT' | 'UPDATE' | 'DELETE';
+  /** {kolom: [lama, baru]} */
+  changes: Record<string, [unknown, unknown]>;
+  changed_by: string | null;
+  /** WEB, AI, API, IMPOR, PULIHKAN, MCP */
+  source: string | null;
+  at: string;
+}
+
 export type OptionKategori = 'status' | 'sediaan' | 'kebutuhan' | 'kemasan' | 'status_sampel' | 'pic';
 
 export interface MasterOption {
